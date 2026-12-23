@@ -2,6 +2,16 @@
 
 Zero-dependency Node.js (`>=20`, ESM) binary **PASS / FAIL** quality gate for static site `dist/` builds.
 
+## Fresh VM Bootstrap
+
+On any fresh AG VM where `/home/antigravity/powerwash` is not yet cloned:
+
+```bash
+if [ ! -d /home/antigravity/powerwash ]; then git clone https://github.com/franklinburrus/powerwash.git /home/antigravity/powerwash; fi
+```
+
+If already present, update with `git -C /home/antigravity/powerwash pull --ff-only`.
+
 ## Usage
 
 Run the built-in self-test:
