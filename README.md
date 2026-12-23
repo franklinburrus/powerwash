@@ -4,13 +4,18 @@ Zero-dependency Node.js (`>=20`, ESM) binary **PASS / FAIL** quality gate for st
 
 ## Fresh VM Bootstrap
 
-On any fresh AG VM where `/home/antigravity/powerwash` is not yet cloned:
+If `/home/antigravity/powerwash/bin/powerwash.mjs` is missing, clone `https://github.com/franklinburrus/powerwash.git` to `/home/antigravity/powerwash` (or `git -C /home/antigravity/powerwash pull --ff-only` if present) before running Powerwash:
 
 ```bash
-if [ ! -d /home/antigravity/powerwash ]; then git clone https://github.com/franklinburrus/powerwash.git /home/antigravity/powerwash; fi
+if [ ! -f /home/antigravity/powerwash/bin/powerwash.mjs ]; then git clone https://github.com/franklinburrus/powerwash.git /home/antigravity/powerwash; else git -C /home/antigravity/powerwash pull --ff-only; fi
 ```
 
-If already present, update with `git -C /home/antigravity/powerwash pull --ff-only`.
+## Self-Cleaning Loop
+
+1. Run Powerwash on the finished build/email and report the **Powerwash Score (%)** + every finding.
+2. Before encoding rules into the PR, pause after presenting the **Powerwash Score (%)** so `@franklinburrus` can add quick owner notes on anything he spots.
+3. For any new gap Powerwash didn't already catch (or any repeatable AAR learning), branch `feat/aar-<project>-<YYYY-MM-DD>`, archive the AAR under `docs/aar/`, fold **both** the Powerwash findings and `@franklinburrus`'s notes into the rule/fixture update, run `npm test`, and open a PR against `main` *before* patching the project. Never auto-merge to `main`.
+4. Fix the project and re-run Powerwash until it hits **100% PASS**.
 
 ## Usage
 
