@@ -411,12 +411,23 @@ export function scanDist(targetPath, checklist = loadChecklist(), options = {}) 
   }
   checkLink01(files, findings);
 
+  const activeAutoRules = checklist.automatedRules.filter((r) => isRuleInScope(r, scope));
+  const totalScopedRules = activeAutoRules.length;
+  const failedRuleIds = new Set(
+    findings.map((f) => f.ruleId).filter((id) => activeAutoRules.some((r) => r.id === id))
+  );
+  const passedRules = Math.max(0, totalScopedRules - failedRuleIds.size);
+  const scorePct = totalScopedRules === 0 ? 100 : Math.round((passedRules / totalScopedRules) * 100);
+
   return {
     scope,
     scannedPath: resolvedPath,
     fileCount: files.length,
     findings,
-    passed: findings.length === 0,
+    totalScopedRules,
+    passedRules,
+    scorePct,
+    passed: findings.length === 0 && scorePct === 100,
   };
 }
 
@@ -559,8 +570,13 @@ function runSelfTest() {
     assert.match(emailCopyMsgs, /INDICA-DOM/, "Expected PW-COPY-01 to catch -DOM suffix");
     assert.match(emailCopyMsgs, /NEW/, "Expected PW-COPY-01 to catch NEW · prefix");
 
+    assert.equal(webPassResult.scorePct, 100, `Expected clean web score 100%, got ${webPassResult.scorePct}%`);
+    assert.equal(webFailResult.scorePct < 100, true, `Expected dirty web score < 100%, got ${webFailResult.scorePct}%`);
+    assert.equal(emailPassResult.scorePct, 100, `Expected clean email score 100%, got ${emailPassResult.scorePct}%`);
+    assert.equal(emailFailResult.scorePct < 100, true, `Expected dirty email score < 100%, got ${emailFailResult.scorePct}%`);
+
     console.log(
-      `PASS powerwash v${checklist.version} --self-test: web clean passed (0), web dirty hit all ${activeWebRules.length} web rules (${webFailResult.findings.length} findings); email clean passed (0, web-only rules omitted), email dirty hit PW-COPY-01/PW-SEO-01/PW-MOBILE-03/PW-LINK-01 (${emailFailResult.findings.length} findings).`
+      `PASS powerwash v${checklist.version} --self-test: web clean=${webPassResult.scorePct}% (${webPassResult.passedRules}/${webPassResult.totalScopedRules}), web dirty=${webFailResult.scorePct}% (${webFailResult.passedRules}/${webFailResult.totalScopedRules}, ${webFailResult.findings.length} findings); email clean=${emailPassResult.scorePct}% (${emailPassResult.passedRules}/${emailPassResult.totalScopedRules}, web-only rules omitted), email dirty=${emailFailResult.scorePct}% (${emailFailResult.passedRules}/${emailFailResult.totalScopedRules}, ${emailFailResult.findings.length} findings).`
     );
     process.exit(0);
   } finally {
@@ -615,10 +631,12 @@ function main() {
     process.exit(1);
   }
 
-  const activeAutoRules = checklist.automatedRules.filter((r) => isRuleInScope(r, result.scope));
   const activeManualRules = checklist.manualRules.filter((r) => isRuleInScope(r, result.scope));
 
-  if (!result.passed) {
+  if (!result.passed || result.scorePct < 100) {
+    console.error(
+      `POWERWASH SCORE: ${result.scorePct}% (${result.passedRules}/${result.totalScopedRules} rules passed, ${result.findings.length} findings) — GATE: FAIL`
+    );
     console.error(
       `POWERWASH FAIL [scope=${result.scope}] (${result.findings.length} finding(s) across ${result.fileCount} file(s) in ${result.scannedPath}):`
     );
@@ -629,7 +647,10 @@ function main() {
   }
 
   console.log(
-    `POWERWASH PASS (automated, scope=${result.scope}): ${activeAutoRules.length}/${activeAutoRules.length} rules passed across ${result.fileCount} file(s) in ${result.scannedPath}.`
+    `POWERWASH SCORE: 100% (${result.passedRules}/${result.totalScopedRules} rules passed, 0 findings) — GATE: PASS`
+  );
+  console.log(
+    `POWERWASH PASS (automated, scope=${result.scope}): ${result.passedRules}/${result.totalScopedRules} rules passed across ${result.fileCount} file(s) in ${result.scannedPath}.`
   );
   console.log("\nREMAINING MANUAL CHECKLIST:");
   for (const rule of activeManualRules) {
