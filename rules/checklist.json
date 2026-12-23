@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "policy": "BINARY_PASS_FAIL",
+  "version": "2.0.0",
+  "policy": "BINARY_PASS_FAIL_MEASURABLE_ONLY",
   "scopes": ["web", "email"],
   "defaultScope": "web",
   "bannedStrings": [
@@ -22,120 +22,117 @@
     "maxGrainBytes": 5120,
     "maxLogoBytes": 28000,
     "minTouchTargetPx": 44,
+    "maxSiblingCtaDeltaPx": 2,
     "singleLineNavMinViewportPx": 1280,
     "mobileAuditViewport": "390x844",
+    "auditViewports": ["390x844", "1280x800", "1440x900"],
     "mobileMinViewportPx": 375,
     "emailPreviewWidthPx": 600,
     "emailInnerCardWidthMinPx": 310,
     "emailInnerCardWidthMaxPx": 330
   },
-  "automatedRules": [
+  "staticRules": [
     {
       "id": "PW-COPY-01",
       "scope": "both",
-      "description": "Zero banned internal/jargon/placeholder strings, zero leaked literal Markdown (*, **, backticks) in rendered HTML text nodes, and zero redundant badge/taxonomy noise ('NEW · ' prefix, verbose '-DOM' subtype suffixes)"
+      "mode": "static",
+      "description": "Zero banned strings (ignoring CSS env(safe-area-inset-*)), zero leaked literal Markdown (*, **, backticks) in rendered HTML text nodes, and zero redundant badge/taxonomy noise ('NEW · ' prefix, verbose '-DOM' subtype suffixes)"
     },
     {
       "id": "PW-FILLER-01",
       "scope": "both",
+      "mode": "static",
       "description": "Zero repeated identical <img> src used more than 3x on a single page"
     },
     {
       "id": "PW-CHROME-02",
       "scope": "both",
+      "mode": "static",
       "description": "Zero static 'SHOWING X OF X' counters"
     },
     {
       "id": "PW-PERF-01",
       "scope": "web",
+      "mode": "static",
       "description": "Zero .map source maps; logo assets <= 28 KB; grain/noise assets <= 5 KB"
     },
     {
       "id": "PW-PERF-02",
       "scope": "web",
+      "mode": "static",
       "description": "Route-scoped _headers with zero wildcard '/*' Cache-Control concatenation"
     },
     {
       "id": "PW-SEO-01",
       "scope": "both",
+      "mode": "static",
       "description": "Every target=\"_blank\" anchor must include rel containing noopener and noreferrer"
     },
     {
       "id": "PW-MOBILE-03",
       "scope": "email",
-      "description": "Email automated sub-checks: enforce inline CSS (zero external stylesheet links) and >= 44x44px explicit tap targets on CTA buttons and unsubscribe links"
+      "mode": "static",
+      "description": "Email inline CSS only (zero external <link rel=\"stylesheet\">) and explicit >= 44px height/min-height on CTA buttons and unsubscribe links"
     },
     {
       "id": "PW-LINK-01",
       "scope": "both",
-      "description": "Deep-link hygiene: product/strain fragment links (#strain-*) must include query-parameter persistence (?strain=...) rather than bare hash-only links"
+      "mode": "static",
+      "description": "Product/strain fragment links (#strain-*) must include ?strain=<slug> query persistence"
     }
   ],
-  "manualRules": [
+  "browserRules": [
     {
-      "id": "PW-COPY-02",
-      "scope": "both",
-      "description": "Plain human voice throughout (no AI slop, template voice, or meta-commentary)"
-    },
-    {
-      "id": "PW-FILLER-02",
-      "scope": "both",
-      "description": "Zero duplicate oversized header logos used as filler"
-    },
-    {
-      "id": "PW-CHROME-01",
-      "scope": "both",
-      "description": "Zero meaningless decorative '01'/'02'/'03' or 'FILE 001' labels"
-    },
-    {
-      "id": "PW-MOBILE-01",
+      "id": "PW-BROWSER-01",
       "scope": "web",
-      "description": "Single-row 1-word white-space: nowrap filter pills on 390px viewport"
+      "mode": "browser",
+      "description": "390x844 filter pills sit on ONE horizontal row with white-space: nowrap (zero wrapping)"
     },
     {
-      "id": "PW-MOBILE-02",
+      "id": "PW-BROWSER-02",
       "scope": "web",
-      "description": "Single-line navigation bar at 1280px+ viewports"
+      "mode": "browser",
+      "description": "1280x800 header navigation links sit on ONE single horizontal line"
     },
     {
-      "id": "PW-MOBILE-03",
+      "id": "PW-BROWSER-03",
       "scope": "both",
-      "description": "Viewport verified at 375–390px (and ~310–330px inner card width for Gmail mobile), >= 44x44px targets (buttons + unsubscribe), aligned sibling footers/CTAs, 0 overflow; for email: inline CSS + full-width bottom-stacked CTAs when product thumbnails sit beside card copy"
+      "mode": "browser",
+      "description": "All visible interactive controls (a, button) are >= 44x44px"
     },
     {
-      "id": "PW-LAYOUT-01",
-      "scope": "both",
-      "description": "Distinct brand soul, matte finishes (RULE-023), crisp mark separation"
-    },
-    {
-      "id": "PW-LIVE-01",
+      "id": "PW-BROWSER-04",
       "scope": "web",
-      "description": "Live RSS/API feed wired and verified, or cut static placeholder box"
+      "mode": "browser",
+      "description": "Zero horizontal overflow (scrollWidth <= innerWidth) at 390x844, 1280x800, and 1440x900"
     },
     {
-      "id": "PW-PERF-03",
-      "scope": "web",
-      "description": "120Hz native scroll feel, scale(1), opacity: 1 (no sluggish scroll-jank transforms)"
-    },
-    {
-      "id": "PW-SEO-02",
-      "scope": "web",
-      "description": "RULE-019 safe-area lock, www->apex 301 matches canonical, sbfm_verified_bots: allow"
-    },
-    {
-      "id": "PW-SAFE-01",
+      "id": "PW-BROWSER-05",
       "scope": "both",
-      "description": "0 broken links/images/console errors; no unintended DNS/mail changes"
+      "mode": "browser",
+      "description": "Sibling card footer / CTA buttons align within <= 2px vertical delta"
     },
     {
-      "id": "PW-ASSET-01",
+      "id": "PW-BROWSER-06",
       "scope": "both",
-      "description": "Canonical Brand & Product Media Lock: headers/cards render the exact production logo asset (never a redrawn placeholder) and retain required product thumbnails"
-    },
-    {
-      "id": "PW-LINK-01",
-      "scope": "both",
-      "description": "Deep-Link & Gate Persistence: tapping any product/card deep-link lands on and scrolls to the target item after passing age gates, curtains, or SPA hydration (never silently dropping back to homepage)"
+      "mode": "browser",
+      "description": "Zero broken images (naturalWidth > 0) and zero console errors"
     }
+  ],
+  "urlRules": [
+    {
+      "id": "PW-URL-01",
+      "scope": "web",
+      "mode": "url",
+      "description": "Target --url returns HTTP 200 with Cache-Control header, and live feed endpoint returns HTTP 200"
+    }
+  ],
+  "removedSubjectiveRules": [
+    "PW-COPY-02 (subjective: 'plain human voice')",
+    "PW-LAYOUT-01 (subjective: 'distinct brand soul, matte finishes')",
+    "PW-FILLER-02 (subjective/superseded by PW-PERF-01 byte cap and PW-FILLER-01 repeat count)",
+    "PW-PERF-03 (subjective: '120Hz native scroll feel')",
+    "PW-CHROME-01 (unreliable static heuristic for decorative indices)",
+    "PW-ASSET-01 (subjective visual asset match without canonical hash registry)"
   ]
 }

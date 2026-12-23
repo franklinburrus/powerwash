@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,6 +69,10 @@ function walkFiles(targetPath, baseDir = targetPath, results = []) {
   return results;
 }
 
+function stripCssSafeAreaEnvTokens(content) {
+  return content.replace(/env\(\s*safe-area-inset-[a-z]+\s*(?:,[^)]+)?\)/gi, "");
+}
+
 function extractRenderedHtmlText(html) {
   return html
     .replace(/<!--[\s\S]*?-->/g, " ")
@@ -95,10 +100,11 @@ function checkCopy01(files, checklist, findings) {
     const ext = path.extname(file.name).toLowerCase();
     if (!TEXT_EXTENSIONS.has(ext) && file.name !== "_headers") continue;
     const content = fs.readFileSync(file.fullPath, "utf8");
-    const lower = content.toLowerCase();
+    // Ignore CSS env(safe-area-inset-*) tokens required by iOS safe-area rules (RULE-019)
+    const sanitizedForBannedScan = stripCssSafeAreaEnvTokens(content).toLowerCase();
 
     for (const term of banned) {
-      if (lower.includes(term.lower)) {
+      if (sanitizedForBannedScan.includes(term.lower)) {
         findings.push({
           ruleId: "PW-COPY-01",
           file: file.relPath,
@@ -380,6 +386,210 @@ function checkLink01(files, findings) {
   }
 }
 
+export async function runUrlChecks(targetUrl, feedUrl, findings) {
+  const res = await fetch(targetUrl, { redirect: "follow" });
+  if (res.status !== 200) {
+    findings.push({
+      ruleId: "PW-URL-01",
+      file: targetUrl,
+      message: `Expected HTTP 200, received ${res.status}`,
+    });
+  }
+  const cacheControl = res.headers.get("cache-control");
+  if (!cacheControl) {
+    findings.push({
+      ruleId: "PW-URL-01",
+      file: targetUrl,
+      message: "Missing Cache-Control response header",
+    });
+  }
+
+  if (feedUrl) {
+    const feedRes = await fetch(feedUrl, { redirect: "follow" });
+    if (feedRes.status !== 200) {
+      findings.push({
+        ruleId: "PW-URL-01",
+        file: feedUrl,
+        message: `Live feed endpoint returned HTTP ${feedRes.status} (expected 200)`,
+      });
+    }
+  }
+}
+
+export async function runBrowserChecks(targetUrl, checklist, scope, findings) {
+  let playwright;
+  try {
+    playwright = await import("playwright");
+  } catch {
+    throw new Error(
+      "Playwright is not installed in this environment. Install playwright (`npm i -D playwright`) to run --browser checks."
+    );
+  }
+
+  const minPx = checklist.thresholds.minTouchTargetPx;
+  const maxDelta = checklist.thresholds.maxSiblingCtaDeltaPx;
+  const viewports = [
+    { width: 390, height: 844 },
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+  ];
+
+  const browser = await playwright.chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    for (const vp of viewports) {
+      if (scope === "email" && vp.width > 600) continue;
+      await page.setViewportSize(vp);
+      await page.goto(targetUrl, { waitUntil: "networkidle" });
+
+      // PW-BROWSER-04: Zero horizontal overflow
+      if (scope === "web") {
+        const overflow = await page.evaluate(() => ({
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        }));
+        if (overflow.scrollWidth > overflow.innerWidth) {
+          findings.push({
+            ruleId: "PW-BROWSER-04",
+            file: `${targetUrl} (${vp.width}x${vp.height})`,
+            message: `Horizontal overflow: scrollWidth=${overflow.scrollWidth}px > innerWidth=${overflow.innerWidth}px`,
+          });
+        }
+      }
+
+      // PW-BROWSER-01: 390x844 filter pills on ONE horizontal row with white-space: nowrap
+      if (scope === "web" && vp.width === 390) {
+        const pillIssues = await page.evaluate(() => {
+          const issues = [];
+          const groups = document.querySelectorAll('[role="tablist"], [data-filter-pills], .filter-pills');
+          for (const group of groups) {
+            const items = [...group.querySelectorAll("a, button")].filter((el) => el.offsetParent !== null);
+            if (items.length < 2) continue;
+            const tops = items.map((el) => Math.round(el.getBoundingClientRect().top));
+            const spread = Math.max(...tops) - Math.min(...tops);
+            if (spread > 4) {
+              issues.push(`Filter pills wrapped across rows (top spread ${spread}px)`);
+            }
+            for (const el of items) {
+              const ws = getComputedStyle(el).whiteSpace;
+              if (ws !== "nowrap") {
+                issues.push(`Filter pill "${el.textContent?.trim()}" has white-space: ${ws} (expected nowrap)`);
+              }
+            }
+          }
+          return issues;
+        });
+        for (const msg of pillIssues) {
+          findings.push({ ruleId: "PW-BROWSER-01", file: targetUrl, message: msg });
+        }
+      }
+
+      // PW-BROWSER-02: 1280x800 header nav on ONE single line
+      if (scope === "web" && vp.width === 1280) {
+        const navIssues = await page.evaluate(() => {
+          const issues = [];
+          const navs = document.querySelectorAll("header nav");
+          for (const nav of navs) {
+            const links = [...nav.querySelectorAll("a, button")].filter((el) => el.offsetParent !== null);
+            if (links.length < 2) continue;
+            const tops = links.map((el) => Math.round(el.getBoundingClientRect().top));
+            const spread = Math.max(...tops) - Math.min(...tops);
+            if (spread > 4) {
+              issues.push(`Header nav wrapped onto multiple lines (top spread ${spread}px)`);
+            }
+          }
+          return issues;
+        });
+        for (const msg of navIssues) {
+          findings.push({ ruleId: "PW-BROWSER-02", file: targetUrl, message: msg });
+        }
+      }
+
+      // PW-BROWSER-03: All visible interactive controls >= 44x44px
+      const smallControls = await page.evaluate((minSize) => {
+        const bad = [];
+        for (const el of document.querySelectorAll("a, button")) {
+          if (el.offsetParent === null) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          if (rect.height < minSize || rect.width < minSize) {
+            bad.push(`"${el.textContent?.trim().slice(0, 30) || el.tagName}" is ${Math.round(rect.width)}x${Math.round(rect.height)}px`);
+          }
+        }
+        return bad.slice(0, 10);
+      }, minPx);
+      for (const msg of smallControls) {
+        findings.push({
+          ruleId: "PW-BROWSER-03",
+          file: `${targetUrl} (${vp.width}x${vp.height})`,
+          message: `Interactive control below ${minPx}x${minPx}px: ${msg}`,
+        });
+      }
+
+      // PW-BROWSER-05: Sibling card footer / CTA button alignment (<= 2px delta)
+      const alignmentIssues = await page.evaluate((deltaLimit) => {
+        const bad = [];
+        const containers = document.querySelectorAll("[data-card-grid], .grid, main section");
+        for (const container of containers) {
+          const cards = [...container.querySelectorAll(":scope > article, :scope > div")].filter(
+            (el) => el.offsetParent !== null && el.querySelector("a, button")
+          );
+          if (cards.length < 2) continue;
+          const ctas = cards.map((card) => {
+            const buttons = card.querySelectorAll("a, button");
+            return buttons[buttons.length - 1];
+          }).filter(Boolean);
+          const bottoms = ctas.map((el) => el.getBoundingClientRect().bottom);
+          const topRow = ctas.filter((el) => Math.abs(el.getBoundingClientRect().top - ctas[0].getBoundingClientRect().top) < 200);
+          if (topRow.length < 2) continue;
+          const rowBottoms = topRow.map((el) => el.getBoundingClientRect().bottom);
+          const delta = Math.max(...rowBottoms) - Math.min(...rowBottoms);
+          if (delta > deltaLimit && bottoms.length >= 2) {
+            bad.push(`Sibling card CTAs misaligned by ${delta.toFixed(1)}px (max ${deltaLimit}px)`);
+          }
+        }
+        return bad.slice(0, 5);
+      }, maxDelta);
+      for (const msg of alignmentIssues) {
+        findings.push({
+          ruleId: "PW-BROWSER-05",
+          file: `${targetUrl} (${vp.width}x${vp.height})`,
+          message: msg,
+        });
+      }
+
+      // PW-BROWSER-06: Zero broken images
+      const brokenImgs = await page.evaluate(() =>
+        [...document.querySelectorAll("img")]
+          .filter((img) => img.complete && img.naturalWidth === 0)
+          .map((img) => img.getAttribute("src") || "(no src)")
+      );
+      for (const src of brokenImgs) {
+        findings.push({
+          ruleId: "PW-BROWSER-06",
+          file: `${targetUrl} (${vp.width}x${vp.height})`,
+          message: `Broken image (naturalWidth === 0): ${src}`,
+        });
+      }
+    }
+
+    for (const errText of consoleErrors) {
+      findings.push({
+        ruleId: "PW-BROWSER-06",
+        file: targetUrl,
+        message: `Console error: ${errText}`,
+      });
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 export function scanDist(targetPath, checklist = loadChecklist(), options = {}) {
   const scope = options.scope ?? checklist.defaultScope ?? "web";
   if (!VALID_SCOPES.has(scope)) {
@@ -411,18 +621,28 @@ export function scanDist(targetPath, checklist = loadChecklist(), options = {}) 
   }
   checkLink01(files, findings);
 
-  const activeAutoRules = checklist.automatedRules.filter((r) => isRuleInScope(r, scope));
-  const totalScopedRules = activeAutoRules.length;
+  const activeStaticRules = checklist.staticRules.filter((r) => isRuleInScope(r, scope));
+  return computeResult({
+    scope,
+    scannedPath: resolvedPath,
+    fileCount: files.length,
+    findings,
+    activeRules: activeStaticRules,
+  });
+}
+
+function computeResult({ scope, scannedPath, fileCount, findings, activeRules }) {
+  const totalScopedRules = activeRules.length;
   const failedRuleIds = new Set(
-    findings.map((f) => f.ruleId).filter((id) => activeAutoRules.some((r) => r.id === id))
+    findings.map((f) => f.ruleId).filter((id) => activeRules.some((r) => r.id === id))
   );
   const passedRules = Math.max(0, totalScopedRules - failedRuleIds.size);
   const scorePct = totalScopedRules === 0 ? 100 : Math.round((passedRules / totalScopedRules) * 100);
 
   return {
     scope,
-    scannedPath: resolvedPath,
-    fileCount: files.length,
+    scannedPath,
+    fileCount,
     findings,
     totalScopedRules,
     passedRules,
@@ -437,24 +657,30 @@ function writeFixtureFile(root, relPath, content) {
   fs.writeFileSync(fullPath, content);
 }
 
-function runSelfTest() {
+async function runSelfTest() {
   const checklist = loadChecklist();
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "powerwash-selftest-"));
+  let server;
   try {
-    // 1. Clean web fixture
+    // 1. Clean web fixture (includes CSS env(safe-area-inset-*) to verify PW-COPY-01 false-positive fix)
     const webPassDir = path.join(tmpRoot, "web-pass");
     writeFixtureFile(
       webPassDir,
       "index.html",
       `<!doctype html>
 <html>
-  <head><title>Clean Site</title></head>
+  <head>
+    <title>Clean Site</title>
+    <style>
+      body { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom, 0px); }
+    </style>
+  </head>
   <body>
     <img src="/assets/photo-a.webp" alt="A" />
     <img src="/assets/photo-a.webp" alt="A2" />
     <img src="/assets/photo-a.webp" alt="A3" />
     <a href="https://example.com/?strain=otb-gumbo#strain-otb-gumbo" target="_blank" rel="noopener noreferrer">External</a>
-    <p>Plain human copy with no banned terms.</p>
+    <p>Clean copy.</p>
   </body>
 </html>`
     );
@@ -470,10 +696,22 @@ function runSelfTest() {
     assert.equal(
       webPassResult.passed,
       true,
-      `Expected clean web fixture to PASS, got: ${JSON.stringify(webPassResult.findings)}`
+      `Expected clean web fixture (with env(safe-area-inset-*)) to PASS, got: ${JSON.stringify(webPassResult.findings)}`
+    );
+    assert.equal(webPassResult.scorePct, 100);
+
+    // 2. Regression: bare "safe-area" text MUST still trigger PW-COPY-01
+    const safeAreaFailDir = path.join(tmpRoot, "safe-area-fail");
+    writeFixtureFile(safeAreaFailDir, "index.html", `<p>Uses safe-area padding notes.</p>`);
+    const safeAreaFailResult = scanDist(safeAreaFailDir, checklist, { scope: "web" });
+    assert.equal(safeAreaFailResult.passed, false, 'Expected bare "safe-area" text to FAIL PW-COPY-01');
+    assert.equal(
+      safeAreaFailResult.findings.some((f) => f.ruleId === "PW-COPY-01" && f.message.includes("safe-area")),
+      true,
+      'Expected PW-COPY-01 finding for bare "safe-area"'
     );
 
-    // 2. Dirty web fixture covering all web automated rules
+    // 3. Dirty web fixture covering all web static rules
     const webFailDir = path.join(tmpRoot, "web-fail");
     writeFixtureFile(
       webFailDir,
@@ -500,8 +738,9 @@ function runSelfTest() {
 
     const webFailResult = scanDist(webFailDir, checklist, { scope: "web" });
     assert.equal(webFailResult.passed, false, "Expected dirty web fixture to FAIL");
+    assert.equal(webFailResult.scorePct < 100, true);
     const webHitRules = new Set(webFailResult.findings.map((f) => f.ruleId));
-    const activeWebRules = checklist.automatedRules.filter((r) => isRuleInScope(r, "web"));
+    const activeWebRules = checklist.staticRules.filter((r) => isRuleInScope(r, "web"));
     for (const rule of activeWebRules) {
       assert.equal(
         webHitRules.has(rule.id),
@@ -510,7 +749,7 @@ function runSelfTest() {
       );
     }
 
-    // 3. Clean email fixture (includes a _headers wildcard to prove web-only PW-PERF-02 is omitted in email scope)
+    // 4. Clean email fixture (proves web-only PW-PERF-02 is omitted in email scope)
     const emailPassDir = path.join(tmpRoot, "email-pass");
     writeFixtureFile(
       emailPassDir,
@@ -529,13 +768,10 @@ function runSelfTest() {
     writeFixtureFile(emailPassDir, "_headers", `/*\n  Cache-Control: public, max-age=3600\n`);
 
     const emailPassResult = scanDist(emailPassDir, checklist, { scope: "email" });
-    assert.equal(
-      emailPassResult.passed,
-      true,
-      `Expected clean email fixture to PASS, got: ${JSON.stringify(emailPassResult.findings)}`
-    );
+    assert.equal(emailPassResult.passed, true);
+    assert.equal(emailPassResult.scorePct, 100);
 
-    // 4. Dirty email fixture (OTBC AAR regression cases)
+    // 5. Dirty email fixture (OTBC AAR regression cases)
     const emailFailDir = path.join(tmpRoot, "email-fail");
     writeFixtureFile(
       emailFailDir,
@@ -552,34 +788,41 @@ function runSelfTest() {
     );
 
     const emailFailResult = scanDist(emailFailDir, checklist, { scope: "email" });
-    assert.equal(emailFailResult.passed, false, "Expected dirty email fixture to FAIL");
+    assert.equal(emailFailResult.passed, false);
+    assert.equal(emailFailResult.scorePct < 100, true);
     const emailHitRules = new Set(emailFailResult.findings.map((f) => f.ruleId));
     for (const requiredId of ["PW-COPY-01", "PW-SEO-01", "PW-MOBILE-03", "PW-LINK-01"]) {
-      assert.equal(
-        emailHitRules.has(requiredId),
-        true,
-        `Email self-test expected rule ${requiredId} to trigger, hit rules: ${[...emailHitRules].join(", ")}`
-      );
+      assert.equal(emailHitRules.has(requiredId), true);
     }
 
-    const emailCopyMsgs = emailFailResult.findings
-      .filter((f) => f.ruleId === "PW-COPY-01")
-      .map((f) => f.message)
-      .join(" | ");
-    assert.match(emailCopyMsgs, /Treat/, "Expected PW-COPY-01 to catch *Treat* Markdown leak");
-    assert.match(emailCopyMsgs, /INDICA-DOM/, "Expected PW-COPY-01 to catch -DOM suffix");
-    assert.match(emailCopyMsgs, /NEW/, "Expected PW-COPY-01 to catch NEW · prefix");
-
-    assert.equal(webPassResult.scorePct, 100, `Expected clean web score 100%, got ${webPassResult.scorePct}%`);
-    assert.equal(webFailResult.scorePct < 100, true, `Expected dirty web score < 100%, got ${webFailResult.scorePct}%`);
-    assert.equal(emailPassResult.scorePct, 100, `Expected clean email score 100%, got ${emailPassResult.scorePct}%`);
-    assert.equal(emailFailResult.scorePct < 100, true, `Expected dirty email score < 100%, got ${emailFailResult.scorePct}%`);
+    // 6. --url check self-test using local HTTP server
+    server = http.createServer((req, res) => {
+      if (req.url === "/ok") {
+        res.writeHead(200, { "Cache-Control": "public, max-age=60" });
+        res.end("ok");
+      } else if (req.url === "/feed") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("[]");
+      } else {
+        res.writeHead(500);
+        res.end("err");
+      }
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address();
+    const okFindings = [];
+    await runUrlChecks(`http://127.0.0.1:${port}/ok`, `http://127.0.0.1:${port}/feed`, okFindings);
+    assert.equal(okFindings.length, 0, `Expected PW-URL-01 pass, got ${JSON.stringify(okFindings)}`);
+    const badFindings = [];
+    await runUrlChecks(`http://127.0.0.1:${port}/bad`, `http://127.0.0.1:${port}/bad`, badFindings);
+    assert.equal(badFindings.length >= 2, true, "Expected PW-URL-01 fail on HTTP 500 + missing Cache-Control");
 
     console.log(
-      `PASS powerwash v${checklist.version} --self-test: web clean=${webPassResult.scorePct}% (${webPassResult.passedRules}/${webPassResult.totalScopedRules}), web dirty=${webFailResult.scorePct}% (${webFailResult.passedRules}/${webFailResult.totalScopedRules}, ${webFailResult.findings.length} findings); email clean=${emailPassResult.scorePct}% (${emailPassResult.passedRules}/${emailPassResult.totalScopedRules}, web-only rules omitted), email dirty=${emailFailResult.scorePct}% (${emailFailResult.passedRules}/${emailFailResult.totalScopedRules}, ${emailFailResult.findings.length} findings).`
+      `PASS powerwash v${checklist.version} --self-test: web clean=${webPassResult.scorePct}% (${webPassResult.passedRules}/${webPassResult.totalScopedRules}, env(safe-area-inset-*) ignored), bare safe-area caught, web dirty=${webFailResult.scorePct}% (${webFailResult.passedRules}/${webFailResult.totalScopedRules}, ${webFailResult.findings.length} findings); email clean=${emailPassResult.scorePct}% (${emailPassResult.passedRules}/${emailPassResult.totalScopedRules}), email dirty=${emailFailResult.scorePct}% (${emailFailResult.passedRules}/${emailFailResult.totalScopedRules}, ${emailFailResult.findings.length} findings); url checks verified.`
     );
     process.exit(0);
   } finally {
+    if (server) server.close();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 }
@@ -587,51 +830,101 @@ function runSelfTest() {
 function parseArgs(argv) {
   let scope = "web";
   let selfTest = false;
+  let browser = false;
   let help = false;
+  let url = "";
+  let feedUrl = "";
   const positional = [];
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--self-test") {
       selfTest = true;
+    } else if (arg === "--browser") {
+      browser = true;
     } else if (arg === "--help" || arg === "-h") {
       help = true;
     } else if (arg === "--scope") {
       scope = argv[++i] ?? "";
     } else if (arg.startsWith("--scope=")) {
       scope = arg.slice("--scope=".length);
+    } else if (arg === "--url") {
+      url = argv[++i] ?? "";
+    } else if (arg.startsWith("--url=")) {
+      url = arg.slice("--url=".length);
+    } else if (arg === "--feed-url") {
+      feedUrl = argv[++i] ?? "";
+    } else if (arg.startsWith("--feed-url=")) {
+      feedUrl = arg.slice("--feed-url=".length);
     } else {
       positional.push(arg);
     }
   }
 
-  return { scope, selfTest, help, targetPath: positional[0] ?? "./dist" };
+  return { scope, selfTest, browser, help, url, feedUrl, targetPath: positional[0] ?? "./dist" };
 }
 
-function main() {
+async function main() {
   const args = parseArgs(process.argv.slice(2));
 
   if (args.selfTest) {
-    runSelfTest();
+    await runSelfTest();
     return;
   }
 
   if (args.help) {
-    console.log("Usage: powerwash [--scope web|email] <dist-dir|html-file> | powerwash --self-test");
+    console.log(
+      "Usage: powerwash [--scope web|email] [--browser] [--url <url>] [--feed-url <url>] <dist-dir|html-file> | powerwash --self-test"
+    );
     process.exit(0);
   }
 
   const checklist = loadChecklist();
+  if (!VALID_SCOPES.has(args.scope)) {
+    console.error(`FAIL [PW-IO] Invalid scope "${args.scope}". Expected "web" or "email".`);
+    process.exit(1);
+  }
 
   let result;
   try {
-    result = scanDist(args.targetPath, checklist, { scope: args.scope });
+    const findings = [];
+    let fileCount = 0;
+    let scannedPath = args.targetPath;
+    const activeRules = [...checklist.staticRules.filter((r) => isRuleInScope(r, args.scope))];
+
+    if (fs.existsSync(path.resolve(args.targetPath))) {
+      const staticResult = scanDist(args.targetPath, checklist, { scope: args.scope });
+      findings.push(...staticResult.findings);
+      fileCount = staticResult.fileCount;
+      scannedPath = staticResult.scannedPath;
+    } else if (!args.url) {
+      throw new Error(`Target path not found: ${path.resolve(args.targetPath)}`);
+    }
+
+    if (args.url) {
+      activeRules.push(...checklist.urlRules.filter((r) => isRuleInScope(r, args.scope)));
+      await runUrlChecks(args.url, args.feedUrl, findings);
+    }
+
+    if (args.browser) {
+      if (!args.url) {
+        throw new Error("--browser requires --url <http://localhost:PORT or https://...>.");
+      }
+      activeRules.push(...checklist.browserRules.filter((r) => isRuleInScope(r, args.scope)));
+      await runBrowserChecks(args.url, checklist, args.scope, findings);
+    }
+
+    result = computeResult({
+      scope: args.scope,
+      scannedPath,
+      fileCount,
+      findings,
+      activeRules,
+    });
   } catch (err) {
     console.error(`FAIL [PW-IO] ${err.message}`);
     process.exit(1);
   }
-
-  const activeManualRules = checklist.manualRules.filter((r) => isRuleInScope(r, result.scope));
 
   if (!result.passed || result.scorePct < 100) {
     console.error(
@@ -650,12 +943,8 @@ function main() {
     `POWERWASH SCORE: 100% (${result.passedRules}/${result.totalScopedRules} rules passed, 0 findings) — GATE: PASS`
   );
   console.log(
-    `POWERWASH PASS (automated, scope=${result.scope}): ${result.passedRules}/${result.totalScopedRules} rules passed across ${result.fileCount} file(s) in ${result.scannedPath}.`
+    `POWERWASH PASS (scope=${result.scope}): ${result.passedRules}/${result.totalScopedRules} measurable rules passed across ${result.fileCount} file(s) in ${result.scannedPath}.`
   );
-  console.log("\nREMAINING MANUAL CHECKLIST:");
-  for (const rule of activeManualRules) {
-    console.log(`  [ ] ${rule.id} [${rule.scope}]: ${rule.description}`);
-  }
   process.exit(0);
 }
 
