@@ -1,6 +1,8 @@
 # powerwash
 
-Zero-dependency Node.js (`>=20`, ESM) binary **PASS / FAIL** quality gate for static site `dist/` builds and HTML email templates.
+Zero-dependency Node.js (`>=20`, ESM) binary **PASS / FAIL** quality gate for static site `dist/` builds and HTML email templates. **v2.0.0 enforces measurable-only rules:** *"If it can't be measured, don't put it in the rubric."*
+
+> **Public repository notice:** Never commit PII, API keys, or private credentials into `docs/aar/` or test fixtures.
 
 ## Fresh VM Bootstrap
 
@@ -19,27 +21,33 @@ if [ ! -f /home/antigravity/powerwash/bin/powerwash.mjs ]; then git clone https:
 
 ## Usage
 
-Run the built-in self-test (web + email fixtures):
+Run the built-in self-test (web + email + `env(safe-area-inset-*)` + `--url` fixtures):
 
 ```bash
 node bin/powerwash.mjs --self-test
 ```
 
-Scan a built site directory (default `--scope web`):
+Run static checks (default `--scope web`, zero deps):
 
 ```bash
 node bin/powerwash.mjs /path/to/site/dist
 ```
 
-Scan an HTML email template or directory with email-applicable rules (omits web-only `_headers`, source maps, and PWA/SEO rules):
+Run email-scoped static checks:
 
 ```bash
 node bin/powerwash.mjs --scope email /path/to/drop-alert.html
 ```
 
+Run optional live URL checks (`Cache-Control` + live feed HTTP `200`) and rendered browser checks (requires Playwright installed in your environment):
+
+```bash
+node bin/powerwash.mjs --scope web --url https://example.com --feed-url https://example.com/api/feed --browser /path/to/site/dist
+```
+
 Exit codes:
-- `0` — All automated rules in the active scope passed (remaining manual checklist is printed).
-- `1` — Any automated rule failed, or the target path/scope is invalid.
+- `0` — `100%` of active measurable rules passed (`GATE: PASS`).
+- `1` — `< 100%` (`GATE: FAIL`) or invalid path/scope.
 
 ## Reusable CI Workflow
 
@@ -54,4 +62,4 @@ node .powerwash/bin/powerwash.mjs --scope "${scope}" "${dist_path}"
 `rules/checklist.json` and `DESIGN_LANGUAGE.md` are **LOCKED — edit only via PR approved by `@franklinburrus`**.
 
 - `CODEOWNERS` enforces `* @franklinburrus`.
-- Version bumps and rule promotions are archived under `docs/aar/`.
+- `main` branch protection requires a pull request and Code Owner review before merging.
