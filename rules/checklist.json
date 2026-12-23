@@ -1,11 +1,12 @@
 {
-  "version": "2.0.0",
+  "version": "2.1.0",
   "policy": "BINARY_PASS_FAIL_MEASURABLE_ONLY",
-  "scopes": ["web", "email"],
-  "defaultScope": "web",
+  "profiles": ["web", "email", "archive", "swiss"],
+  "defaultProfile": "web",
   "bannedStrings": [
     "hairline ledger",
     "YouTube desk",
+    "broadcast desk",
     "anti-boxy",
     "matte obsidian",
     "safe-area",
@@ -19,8 +20,12 @@
   ],
   "thresholds": {
     "maxRepeatedImageOnPage": 3,
+    "maxRepeatedPlaceholderOnPage": 3,
     "maxGrainBytes": 5120,
     "maxLogoBytes": 28000,
+    "maxRasterBytes": 512000,
+    "maxPngNonLogoBytes": 204800,
+    "maxVideoBytes": 15728640,
     "minTouchTargetPx": 44,
     "maxSiblingCtaDeltaPx": 2,
     "singleLineNavMinViewportPx": 1280,
@@ -31,108 +36,299 @@
     "emailInnerCardWidthMinPx": 310,
     "emailInnerCardWidthMaxPx": 330
   },
-  "staticRules": [
+  "rules": [
     {
       "id": "PW-COPY-01",
-      "scope": "both",
+      "category": "Copy & Compliance",
+      "scope": ["web", "email", "archive", "swiss"],
       "mode": "static",
-      "description": "Zero banned strings (ignoring CSS env(safe-area-inset-*)), zero leaked literal Markdown (*, **, backticks) in rendered HTML text nodes, and zero redundant badge/taxonomy noise ('NEW · ' prefix, verbose '-DOM' subtype suffixes)"
+      "threshold": "0 banned strings (ignoring CSS env(safe-area-inset-*)), 0 leaked Markdown (*, **, backticks), 0 'NEW · ' / '-DOM' noise",
+      "description": "Zero banned internal/jargon strings, leaked Markdown artifacts, or redundant badge/taxonomy noise in rendered HTML text"
     },
+    {
+      "id": "PW-COPY-02",
+      "category": "Copy & Compliance",
+      "scope": ["web", "email", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "0 decorative sequence labels (FILE 001, BLOCK 01-03, standalone 01/02/03) and 0 meta-jargon placeholders",
+      "description": "Zero decorative numbering labels or prompt/template meta-jargon in rendered output"
+    },
+    {
+      "id": "PW-COPY-03",
+      "category": "Copy & Compliance",
+      "scope": ["web", "email", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "0 static 'SHOWING X OF X' counters",
+      "description": "Zero redundant static catalog counters where displayed count equals total count"
+    },
+    {
+      "id": "PW-COMP-01",
+      "category": "Copy & Compliance",
+      "scope": ["web", "email", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "0 obvious secret/API key patterns (sk-, AKIA, ghp_, AIza, private key headers)",
+      "description": "Zero leaked credentials, API tokens, or private keys in build artifacts"
+    },
+    {
+      "id": "PW-COMP-02",
+      "category": "Copy & Compliance",
+      "scope": ["archive"],
+      "mode": "static",
+      "threshold": "0 .map files, 0 '(DRAFT)'/TBD legal markers, 0 example@ placeholder contacts in archive builds",
+      "description": "Archive compliance gate: no source maps, draft legal/LLC markers, or placeholder contact addresses"
+    },
+    {
+      "id": "PW-COMP-03",
+      "category": "Copy & Compliance",
+      "scope": ["email"],
+      "mode": "static",
+      "threshold": "1+ unsubscribe link present in email HTML",
+      "description": "Email compliance gate: every marketing/alert email includes an explicit unsubscribe link"
+    },
+
     {
       "id": "PW-FILLER-01",
-      "scope": "both",
+      "category": "Media & Filler",
+      "scope": ["web", "email", "archive", "swiss"],
       "mode": "static",
-      "description": "Zero repeated identical <img> src used more than 3x on a single page"
+      "threshold": "identical <img> src <= 3x/page AND repeated placeholder CSS box class <= 3x/page",
+      "description": "Zero repeated identical <img> src (>3x/page) and zero repeated empty/text-only CSS placeholder box classes (placeholder, thumb-placeholder, skeleton >3x/page)"
     },
     {
-      "id": "PW-CHROME-02",
-      "scope": "both",
+      "id": "PW-MEDIA-01",
+      "category": "Media & Filler",
+      "scope": ["web", "archive", "swiss"],
       "mode": "static",
-      "description": "Zero static 'SHOWING X OF X' counters"
+      "threshold": "100% of <img> tags have non-empty src and alt attribute present",
+      "description": "Every image element declares a non-empty src and explicit alt attribute"
     },
     {
-      "id": "PW-PERF-01",
-      "scope": "web",
-      "mode": "static",
-      "description": "Zero .map source maps; logo assets <= 28 KB; grain/noise assets <= 5 KB"
+      "id": "PW-MEDIA-02",
+      "category": "Media & Filler",
+      "scope": ["web", "email", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "0 broken images (naturalWidth === 0)",
+      "description": "All rendered images load cleanly with naturalWidth > 0"
     },
     {
-      "id": "PW-PERF-02",
-      "scope": "web",
-      "mode": "static",
-      "description": "Route-scoped _headers with zero wildcard '/*' Cache-Control concatenation"
+      "id": "PW-MEDIA-03",
+      "category": "Media & Filler",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "rendered width <= naturalWidth * 1.5",
+      "description": "No visibly upscaled blurry raster images beyond 1.5x natural dimensions"
     },
     {
-      "id": "PW-SEO-01",
-      "scope": "both",
+      "id": "PW-MEDIA-04",
+      "category": "Media & Filler",
+      "scope": ["web", "archive"],
+      "mode": "runtime",
+      "threshold": "aspect ratio distortion <= 15% when object-fit is fill",
+      "description": "Rendered image aspect ratios match intrinsic proportions without stretching"
+    },
+    {
+      "id": "PW-MEDIA-05",
+      "category": "Media & Filler",
+      "scope": ["web", "archive", "swiss"],
       "mode": "static",
-      "description": "Every target=\"_blank\" anchor must include rel containing noopener and noreferrer"
+      "threshold": "0 <img src=\"\"> or data:image/svg+xml blank placeholder URIs",
+      "description": "Zero empty image sources or blank inline SVG placeholder data URIs"
+    },
+
+    {
+      "id": "PW-MOBILE-01",
+      "category": "Layout, Mobile & Nav",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "390x844 filter pills on 1 horizontal row (top spread <= 4px) with white-space: nowrap",
+      "description": "Filter pill rows remain single-line and nowrap on 390x844 mobile viewport"
+    },
+    {
+      "id": "PW-MOBILE-02",
+      "category": "Layout, Mobile & Nav",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "scrollWidth <= innerWidth at 390x844, 1280x800, 1440x900",
+      "description": "Zero horizontal overflow across mobile, laptop, and desktop viewports"
     },
     {
       "id": "PW-MOBILE-03",
-      "scope": "email",
+      "category": "Layout, Mobile & Nav",
+      "scope": ["web", "email", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "interactive controls >= 44x44px",
+      "description": "All visible buttons and links meet >= 44x44px minimum touch target size"
+    },
+    {
+      "id": "PW-MOBILE-04",
+      "category": "Layout, Mobile & Nav",
+      "scope": ["email"],
+      "mode": "runtime",
+      "threshold": "no clipping or horizontal overflow at 310-330px inner card width",
+      "description": "Email cards fit cleanly within Gmail mobile inner card width (310-330px)"
+    },
+    {
+      "id": "PW-NAV-01",
+      "category": "Layout, Mobile & Nav",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "header nav links on 1 line (top spread <= 4px) at >= 1280px",
+      "description": "Desktop header navigation stays on a single horizontal line at 1280x800+"
+    },
+    {
+      "id": "PW-LAYOUT-01",
+      "category": "Layout, Mobile & Nav",
+      "scope": ["web", "archive", "swiss"],
       "mode": "static",
-      "description": "Email inline CSS only (zero external <link rel=\"stylesheet\">) and explicit >= 44px height/min-height on CTA buttons and unsubscribe links"
+      "threshold": "0 duplicate header logo inside <main> card, 0 adjacent stacked identical-href CTAs",
+      "description": "Zero duplicate header logos inside <main> and zero stacked duplicate CTA links pointing to the same href"
+    },
+    {
+      "id": "PW-LAYOUT-02",
+      "category": "Layout, Mobile & Nav",
+      "scope": ["web", "email", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "sibling card footer/CTA vertical bottom delta <= 2px",
+      "description": "Sibling card CTAs and footers align horizontally within <= 2px"
+    },
+    {
+      "id": "PW-DATE-01",
+      "category": "Layout, Mobile & Nav",
+      "scope": ["web", "archive"],
+      "mode": "static",
+      "threshold": "featured/selected date >= max sibling feed/list date",
+      "description": "Featured or selected item date must not be older than the newest sibling feed/list entry"
+    },
+
+    {
+      "id": "PW-TYPE-01",
+      "category": "Typography, Color & Motion",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "body computed font-size >= 14px",
+      "description": "Body copy meets legible minimum rendered font size (>= 14px)"
+    },
+    {
+      "id": "PW-TYPE-02",
+      "category": "Typography, Color & Motion",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "1 visible <h1> per page, no skipped heading levels",
+      "description": "Valid semantic heading hierarchy with exactly one primary h1"
+    },
+    {
+      "id": "PW-TYPE-03",
+      "category": "Typography, Color & Motion",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "max line measure <= 80ch on long-form prose",
+      "description": "Long-form paragraph width stays within readable measure"
+    },
+    {
+      "id": "PW-MOTION-01",
+      "category": "Typography, Color & Motion",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "CSS includes prefers-reduced-motion handling when animations/transitions are declared",
+      "description": "Animated or transitioning stylesheets respect prefers-reduced-motion: reduce"
+    },
+    {
+      "id": "PW-SWISS-01",
+      "category": "Typography, Color & Motion",
+      "scope": ["swiss"],
+      "mode": "static",
+      "threshold": "0 non-zero border-radius, 0 box-shadow (other than none), 0 linear/radial gradients",
+      "description": "Swiss profile enforces flat, crisp geometry: zero rounded corners, drop shadows, or gradients"
+    },
+    {
+      "id": "PW-A11Y-01",
+      "category": "Typography, Color & Motion",
+      "scope": ["web", "email", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "WCAG AA contrast >= 4.5:1 (body text) and >= 3:1 (large text)",
+      "description": "Visible foreground/background pairs meet WCAG AA contrast thresholds"
+    },
+
+    {
+      "id": "PW-PERF-01",
+      "category": "Performance, Assets & Caching",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "0 .map files, logo <= 28 KB, grain/noise <= 5 KB",
+      "description": "Zero source maps shipped in dist; logo and grain assets stay under byte budgets"
+    },
+    {
+      "id": "PW-PERF-02",
+      "category": "Performance, Assets & Caching",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "0 wildcard '/*' Cache-Control headers in _headers",
+      "description": "Route-scoped _headers without wildcard '/*' Cache-Control concatenation"
+    },
+    {
+      "id": "PW-PERF-03",
+      "category": "Performance, Assets & Caching",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "raster <= 500 KB, non-logo PNG <= 200 KB (prefer WebP), video <= 15 MB",
+      "description": "Enforce asset byte caps across WebP/PNG/JPG raster images and MP4/WebM video files"
+    },
+    {
+      "id": "PW-PERF-04",
+      "category": "Performance, Assets & Caching",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "runtime",
+      "threshold": "0 console errors on load",
+      "description": "Clean runtime execution with zero JavaScript console errors"
+    },
+    {
+      "id": "PW-SEC-01",
+      "category": "Performance, Assets & Caching",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "0 inline javascript: href URIs and 0 http:// mixed-content script/img sources",
+      "description": "Block unsafe javascript: URLs and insecure http:// external script/image embeds"
+    },
+
+    {
+      "id": "PW-SEO-01",
+      "category": "SEO, Links & Email",
+      "scope": ["web", "email", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "100% of target=\"_blank\" anchors include rel noopener + noreferrer",
+      "description": "Every external target=\"_blank\" anchor specifies rel containing noopener and noreferrer"
+    },
+    {
+      "id": "PW-SEO-02",
+      "category": "SEO, Links & Email",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "<meta name=\"viewport\"> includes viewport-fit=cover and <link rel=\"canonical\"> present on full HTML docs",
+      "description": "Document head includes viewport-fit=cover safe-area lock and canonical link"
     },
     {
       "id": "PW-LINK-01",
-      "scope": "both",
+      "category": "SEO, Links & Email",
+      "scope": ["web", "email", "archive", "swiss"],
       "mode": "static",
-      "description": "Product/strain fragment links (#strain-*) must include ?strain=<slug> query persistence"
-    }
-  ],
-  "browserRules": [
-    {
-      "id": "PW-BROWSER-01",
-      "scope": "web",
-      "mode": "browser",
-      "description": "390x844 filter pills sit on ONE horizontal row with white-space: nowrap (zero wrapping)"
+      "threshold": "100% of #strain-* links include ?strain=<slug> query persistence",
+      "description": "Fragment deep-links to gated items carry query-parameter persistence across gates and hydration"
     },
     {
-      "id": "PW-BROWSER-02",
-      "scope": "web",
-      "mode": "browser",
-      "description": "1280x800 header navigation links sit on ONE single horizontal line"
+      "id": "PW-EMAIL-01",
+      "category": "SEO, Links & Email",
+      "scope": ["email"],
+      "mode": "static",
+      "threshold": "inline CSS only (0 external stylesheets), container width <= 600px, CTA/unsubscribe explicit height >= 44px",
+      "description": "Email HTML uses inline CSS, constrains container width to <= 600px, and enforces >= 44px explicit tap target heights"
     },
-    {
-      "id": "PW-BROWSER-03",
-      "scope": "both",
-      "mode": "browser",
-      "description": "All visible interactive controls (a, button) are >= 44x44px"
-    },
-    {
-      "id": "PW-BROWSER-04",
-      "scope": "web",
-      "mode": "browser",
-      "description": "Zero horizontal overflow (scrollWidth <= innerWidth) at 390x844, 1280x800, and 1440x900"
-    },
-    {
-      "id": "PW-BROWSER-05",
-      "scope": "both",
-      "mode": "browser",
-      "description": "Sibling card footer / CTA buttons align within <= 2px vertical delta"
-    },
-    {
-      "id": "PW-BROWSER-06",
-      "scope": "both",
-      "mode": "browser",
-      "description": "Zero broken images (naturalWidth > 0) and zero console errors"
-    }
-  ],
-  "urlRules": [
     {
       "id": "PW-URL-01",
-      "scope": "web",
+      "category": "SEO, Links & Email",
+      "scope": ["web", "archive", "swiss"],
       "mode": "url",
-      "description": "Target --url returns HTTP 200 with Cache-Control header, and live feed endpoint returns HTTP 200"
+      "threshold": "HTTP 200 + Cache-Control header on --url and HTTP 200 on --feed-url",
+      "description": "Live endpoint check verifying HTTP 200, Cache-Control presence, and healthy feed response"
     }
-  ],
-  "removedSubjectiveRules": [
-    "PW-COPY-02 (subjective: 'plain human voice')",
-    "PW-LAYOUT-01 (subjective: 'distinct brand soul, matte finishes')",
-    "PW-FILLER-02 (subjective/superseded by PW-PERF-01 byte cap and PW-FILLER-01 repeat count)",
-    "PW-PERF-03 (subjective: '120Hz native scroll feel')",
-    "PW-CHROME-01 (unreliable static heuristic for decorative indices)",
-    "PW-ASSET-01 (subjective visual asset match without canonical hash registry)"
   ]
 }

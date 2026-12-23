@@ -1,12 +1,23 @@
 # powerwash
 
-Zero-dependency Node.js (`>=20`, ESM) binary **PASS / FAIL** quality gate for static site `dist/` builds and HTML email templates. **v2.0.0 enforces measurable-only rules:** *"If it can't be measured, don't put it in the rubric."*
+Zero-dependency Node.js (`>=20`, ESM) binary **PASS / FAIL** quality gate with **36 universal, measurable, site-agnostic rules** and `--profile` scoping.
 
 > **Public repository notice:** Never commit PII, API keys, or private credentials into `docs/aar/` or test fixtures.
 
-## Fresh VM Bootstrap
+## Profiles (`--profile`)
 
-If `/home/antigravity/powerwash/bin/powerwash.mjs` is missing, clone `https://github.com/franklinburrus/powerwash.git` to `/home/antigravity/powerwash` (or `git -C /home/antigravity/powerwash pull --ff-only` if present) before running Powerwash:
+Pass `--profile` (or legacy `--scope web|email`), including comma-separated lists like `--profile web,archive`. Default: `web`.
+
+| Profile | Focus | Key Profile-Specific Rules |
+| :--- | :--- | :--- |
+| `web` | General websites & web apps | `PW-MEDIA-01..05`, `PW-MOBILE-01..02`, `PW-NAV-01`, `PW-LAYOUT-01..02`, `PW-DATE-01`, `PW-PERF-01..04`, `PW-SEO-02`, `PW-URL-01` |
+| `email` | HTML emails & newsletters | `PW-COMP-03` (unsubscribe), `PW-EMAIL-01` (inline CSS, `<= 600px`, `>= 44px` explicit height), `PW-MOBILE-04` (`310–330px` card width) |
+| `archive` | Content / media archives | `PW-COMP-02` (no `.map`, `(DRAFT)`/`LLC TBD`, or `example@`), `PW-DATE-01`, `PW-LAYOUT-01`, `PW-PERF-03` |
+| `swiss` | Flat Swiss/editorial grids | `PW-SWISS-01` (zero non-zero `border-radius`, zero `box-shadow`, zero gradients) |
+
+Runtime checks (`mode: "runtime"` in `rules/checklist.json`) run via Playwright / Chrome DevTools and never break static CI.
+
+## Fresh VM Bootstrap
 
 ```bash
 if [ ! -f /home/antigravity/powerwash/bin/powerwash.mjs ]; then git clone https://github.com/franklinburrus/powerwash.git /home/antigravity/powerwash; else git -C /home/antigravity/powerwash pull --ff-only; fi
@@ -15,51 +26,33 @@ if [ ! -f /home/antigravity/powerwash/bin/powerwash.mjs ]; then git clone https:
 ## Self-Cleaning Loop
 
 1. Run Powerwash on the finished build/email and report the **Powerwash Score (%)** + every finding.
-2. Before encoding rules into the PR, pause after presenting the **Powerwash Score (%)** so `@franklinburrus` can add quick owner notes on anything he spots.
-3. For any new gap Powerwash didn't already catch (or any repeatable AAR learning), branch `feat/aar-<project>-<YYYY-MM-DD>`, archive the AAR under `docs/aar/`, fold **both** the Powerwash findings and `@franklinburrus`'s notes into the rule/fixture update, run `npm test`, and open a PR against `main` *before* patching the project. Never auto-merge to `main`.
+2. Before encoding rules into the PR, pause after presenting the **Powerwash Score (%)** so `@franklinburrus` can add quick owner notes.
+3. Branch `feat/aar-<project>-<YYYY-MM-DD>`, archive the AAR under `docs/aar/`, fold both Powerwash findings and owner notes into the rule/fixture update, run `npm test`, and open a PR against `main`. Never auto-merge to `main`.
 4. Fix the project and re-run Powerwash until it hits **100% PASS**.
 
 ## Usage
 
-Run the built-in self-test (web + email + `env(safe-area-inset-*)` + `--url` fixtures):
-
 ```bash
+# Self-test (all 36 rules + profile regressions)
 node bin/powerwash.mjs --self-test
-```
 
-Run static checks (default `--scope web`, zero deps):
-
-```bash
+# Default web profile (zero deps)
 node bin/powerwash.mjs /path/to/site/dist
-```
 
-Run email-scoped static checks:
+# Comma-separated profiles
+node bin/powerwash.mjs --profile web,archive /path/to/site/dist
 
-```bash
-node bin/powerwash.mjs --scope email /path/to/drop-alert.html
-```
+# Email profile
+node bin/powerwash.mjs --profile email /path/to/drop-alert.html
 
-Run optional live URL checks (`Cache-Control` + live feed HTTP `200`) and rendered browser checks (requires Playwright installed in your environment):
-
-```bash
-node bin/powerwash.mjs --scope web --url https://example.com --feed-url https://example.com/api/feed --browser /path/to/site/dist
+# Optional live URL + feed check
+node bin/powerwash.mjs --profile web --url https://example.com --feed-url https://example.com/api/feed /path/to/site/dist
 ```
 
 Exit codes:
-- `0` — `100%` of active measurable rules passed (`GATE: PASS`).
-- `1` — `< 100%` (`GATE: FAIL`) or invalid path/scope.
-
-## Reusable CI Workflow
-
-Call [`templates/powerwash-workflow.yml`](templates/powerwash-workflow.yml) from any site or email repository. It checks out `franklinburrus/powerwash` into `.powerwash` and runs:
-
-```bash
-node .powerwash/bin/powerwash.mjs --scope "${scope}" "${dist_path}"
-```
+- `0` — `100%` of active static/URL rules passed (`GATE: PASS`).
+- `1` — `< 100%` (`GATE: FAIL`) or invalid path/profile.
 
 ## Policy & Immutability
 
 `rules/checklist.json` and `DESIGN_LANGUAGE.md` are **LOCKED — edit only via PR approved by `@franklinburrus`**.
-
-- `CODEOWNERS` enforces `* @franklinburrus`.
-- `main` branch protection requires a pull request and Code Owner review before merging.
