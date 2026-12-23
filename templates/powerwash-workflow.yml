@@ -1,0 +1,38 @@
+name: Powerwash Quality Gate
+
+on:
+  workflow_call:
+    inputs:
+      dist_path:
+        description: Path to the built static dist directory
+        required: false
+        type: string
+        default: ./dist
+      powerwash_ref:
+        description: Git ref of franklinburrus/powerwash to run
+        required: false
+        type: string
+        default: main
+
+jobs:
+  powerwash:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout site repository
+        uses: actions/checkout@v4
+
+      - name: Checkout powerwash rules
+        uses: actions/checkout@v4
+        with:
+          repository: franklinburrus/powerwash
+          ref: ${{ inputs.powerwash_ref }}
+          path: .powerwash
+          token: ${{ secrets.POWERWASH_TOKEN || github.token }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run powerwash
+        run: node .powerwash/bin/powerwash.mjs "${{ inputs.dist_path }}"

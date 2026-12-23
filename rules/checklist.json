@@ -1,0 +1,98 @@
+{
+  "version": "1.0.0",
+  "policy": "BINARY_PASS_FAIL",
+  "bannedStrings": [
+    "hairline ledger",
+    "YouTube desk",
+    "anti-boxy",
+    "matte obsidian",
+    "safe-area",
+    "RULE-",
+    "zero agency fluff",
+    "evidence-backed",
+    "(DRAFT)",
+    "custom-domains.chatgpt.site",
+    "while updates recover",
+    "calendly.com"
+  ],
+  "thresholds": {
+    "maxRepeatedImageOnPage": 3,
+    "maxGrainBytes": 5120,
+    "maxLogoBytes": 28000,
+    "minTouchTargetPx": 44,
+    "singleLineNavMinViewportPx": 1280,
+    "mobileAuditViewport": "390x844"
+  },
+  "automatedRules": [
+    {
+      "id": "PW-COPY-01",
+      "description": "Zero banned internal/jargon/placeholder strings in built output"
+    },
+    {
+      "id": "PW-FILLER-01",
+      "description": "Zero repeated identical <img> src used more than 3x on a single page"
+    },
+    {
+      "id": "PW-CHROME-02",
+      "description": "Zero static 'SHOWING X OF X' counters"
+    },
+    {
+      "id": "PW-PERF-01",
+      "description": "Zero .map source maps; logo assets <= 28 KB; grain/noise assets <= 5 KB"
+    },
+    {
+      "id": "PW-PERF-02",
+      "description": "Route-scoped _headers with zero wildcard '/*' Cache-Control concatenation"
+    },
+    {
+      "id": "PW-SEO-01",
+      "description": "Every target=\"_blank\" anchor must include rel containing noopener and noreferrer"
+    }
+  ],
+  "manualRules": [
+    {
+      "id": "PW-COPY-02",
+      "description": "Plain human voice throughout (no AI slop, template voice, or meta-commentary)"
+    },
+    {
+      "id": "PW-FILLER-02",
+      "description": "Zero duplicate oversized header logos used as filler"
+    },
+    {
+      "id": "PW-CHROME-01",
+      "description": "Zero meaningless decorative '01'/'02'/'03' or 'FILE 001' labels"
+    },
+    {
+      "id": "PW-MOBILE-01",
+      "description": "Single-row 1-word white-space: nowrap filter pills on 390px viewport"
+    },
+    {
+      "id": "PW-MOBILE-02",
+      "description": "Single-line navigation bar at 1280px+ viewports"
+    },
+    {
+      "id": "PW-MOBILE-03",
+      "description": ">= 44x44px touch targets, aligned sibling footers/CTAs, 0 horizontal overflow on 390x844"
+    },
+    {
+      "id": "PW-LAYOUT-01",
+      "description": "Distinct brand soul, matte finishes (RULE-023), crisp mark separation"
+    },
+    {
+      "id": "PW-LIVE-01",
+      "description": "Live RSS/API feed wired and verified, or cut static placeholder box"
+    },
+    {
+      "id": "PW-PERF-03",
+      "description": "120Hz native scroll feel, scale(1), opacity: 1 (no sluggish scroll-jank transforms)"
+    },
+    {
+      "id": "PW-SEO-02",
+      "description": "RULE-019 safe-area lock, www->apex 301 matches canonical, sbfm_verified_bots: allow"
+    },
+    {
+      "id": "PW-SAFE-01",
+      "description": "0 broken links/images/console errors; no unintended DNS/mail changes"
+    }
+  ]
+}

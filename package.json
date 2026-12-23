@@ -1,0 +1,24 @@
+{
+  "name": "powerwash",
+  "version": "1.0.0",
+  "description": "Zero-dependency binary PASS/FAIL website quality gate CLI",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "powerwash": "./bin/powerwash.mjs"
+  },
+  "scripts": {
+    "test": "node bin/powerwash.mjs --self-test"
+  },
+  "files": [
+    "bin/",
+    "rules/",
+    "templates/",
+    "DESIGN_LANGUAGE.md",
+    "README.md"
+  ],
+  "license": "UNLICENSED",
+  "private": true
+}
