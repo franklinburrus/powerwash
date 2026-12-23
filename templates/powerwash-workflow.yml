@@ -4,10 +4,15 @@ on:
   workflow_call:
     inputs:
       dist_path:
-        description: Path to the built static dist directory
+        description: Path to the built static dist directory or email HTML file
         required: false
         type: string
         default: ./dist
+      scope:
+        description: Rule scope to enforce (web or email)
+        required: false
+        type: string
+        default: web
       powerwash_ref:
         description: Git ref of franklinburrus/powerwash to run
         required: false
@@ -35,4 +40,4 @@ jobs:
           node-version: "22"
 
       - name: Run powerwash
-        run: node .powerwash/bin/powerwash.mjs "${{ inputs.dist_path }}"
+        run: node .powerwash/bin/powerwash.mjs --scope "${{ inputs.scope }}" "${{ inputs.dist_path }}"

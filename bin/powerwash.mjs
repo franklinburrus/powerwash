@@ -10,6 +10,8 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, "..");
 const CHECKLIST_PATH = path.join(ROOT_DIR, "rules", "checklist.json");
 
+const VALID_SCOPES = new Set(["web", "email"]);
+
 const TEXT_EXTENSIONS = new Set([
   ".html",
   ".htm",
@@ -41,11 +43,21 @@ function loadChecklist() {
   return JSON.parse(raw);
 }
 
-function walkFiles(dir, baseDir = dir, results = []) {
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
+function isRuleInScope(rule, scope) {
+  return !rule.scope || rule.scope === "both" || rule.scope === scope;
+}
+
+function walkFiles(targetPath, baseDir = targetPath, results = []) {
+  const stat = fs.statSync(targetPath);
+  if (stat.isFile()) {
+    const name = path.basename(targetPath);
+    return [{ fullPath: targetPath, relPath: name, name }];
+  }
+
+  const entries = fs.readdirSync(targetPath, { withFileTypes: true });
   for (const entry of entries) {
     if (entry.name === ".git" || entry.name === "node_modules") continue;
-    const fullPath = path.join(dir, entry.name);
+    const fullPath = path.join(targetPath, entry.name);
     if (entry.isDirectory()) {
       walkFiles(fullPath, baseDir, results);
     } else if (entry.isFile()) {
@@ -56,17 +68,35 @@ function walkFiles(dir, baseDir = dir, results = []) {
   return results;
 }
 
+function extractRenderedHtmlText(html) {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
+
 function checkCopy01(files, checklist, findings) {
   const banned = checklist.bannedStrings.map((s) => ({
     original: s,
     lower: s.toLowerCase(),
   }));
 
+  const boldMarkdownRegex = /\*\*[^*\n]{1,80}\*\*/g;
+  const italicMarkdownRegex = /(?<!\*)\*[A-Za-z0-9][^*\n]{0,60}[A-Za-z0-9]\*(?!\*)/g;
+  const singleCharStarRegex = /(?<!\*)\*[A-Za-z0-9]\*(?!\*)/g;
+  const backtickMarkdownRegex = /`[^`\n]{1,80}`/g;
+  const newPrefixRegex = /\bNEW\s*·\s*/g;
+  const domSuffixRegex = /\b[A-Za-z]{2,}-DOM\b/gi;
+
   for (const file of files) {
     const ext = path.extname(file.name).toLowerCase();
     if (!TEXT_EXTENSIONS.has(ext) && file.name !== "_headers") continue;
     const content = fs.readFileSync(file.fullPath, "utf8");
     const lower = content.toLowerCase();
+
     for (const term of banned) {
       if (lower.includes(term.lower)) {
         findings.push({
@@ -75,6 +105,55 @@ function checkCopy01(files, checklist, findings) {
           message: `Found banned string "${term.original}"`,
         });
       }
+    }
+
+    if (!HTML_EXTENSIONS.has(ext)) continue;
+
+    const text = extractRenderedHtmlText(content);
+
+    const boldMatch = text.match(boldMarkdownRegex);
+    if (boldMatch) {
+      findings.push({
+        ruleId: "PW-COPY-01",
+        file: file.relPath,
+        message: `Leaked bold Markdown artifact in rendered HTML text: "${boldMatch[0]}"`,
+      });
+    }
+
+    const italicMatch = text.match(italicMarkdownRegex) || text.match(singleCharStarRegex);
+    if (italicMatch) {
+      findings.push({
+        ruleId: "PW-COPY-01",
+        file: file.relPath,
+        message: `Leaked italic Markdown artifact in rendered HTML text: "${italicMatch[0]}"`,
+      });
+    }
+
+    const backtickMatch = text.match(backtickMarkdownRegex);
+    if (backtickMatch) {
+      findings.push({
+        ruleId: "PW-COPY-01",
+        file: file.relPath,
+        message: `Leaked backtick Markdown artifact in rendered HTML text: "${backtickMatch[0]}"`,
+      });
+    }
+
+    const newPrefixMatch = text.match(newPrefixRegex);
+    if (newPrefixMatch) {
+      findings.push({
+        ruleId: "PW-COPY-01",
+        file: file.relPath,
+        message: `Redundant badge prefix found in rendered HTML text: "${newPrefixMatch[0]}"`,
+      });
+    }
+
+    const domSuffixMatch = text.match(domSuffixRegex);
+    if (domSuffixMatch) {
+      findings.push({
+        ruleId: "PW-COPY-01",
+        file: file.relPath,
+        message: `Verbose -DOM subtype suffix found in rendered HTML text: "${domSuffixMatch[0]}"`,
+      });
     }
   }
 }
@@ -119,9 +198,7 @@ function checkChrome02(files, findings) {
     const content = fs.readFileSync(file.fullPath, "utf8");
     let match;
     while ((match = showingRegex.exec(content)) !== null) {
-      const left = match[1];
-      const right = match[2];
-      if (left === right) {
+      if (match[1] === match[2]) {
         findings.push({
           ruleId: "PW-CHROME-02",
           file: file.relPath,
@@ -223,24 +300,120 @@ function checkSeo01(files, findings) {
   }
 }
 
-export function scanDist(distDir, checklist = loadChecklist()) {
-  const resolvedDir = path.resolve(distDir);
-  if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
-    throw new Error(`Target directory not found or not a directory: ${resolvedDir}`);
+function checkEmailMobile03(files, checklist, findings) {
+  const minPx = checklist.thresholds.minTouchTargetPx;
+  const externalStylesheetRegex = /<link\b[^>]*rel\s*=\s*(?:"stylesheet"|'stylesheet'|stylesheet)[^>]*>/gi;
+  const controlRegex = /<(a|button)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  const styleAttrRegex = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+  const heightDeclRegex = /\b(?:min-height|height)\s*:\s*(\d+(?:\.\d+)?)px\b/i;
+
+  for (const file of files) {
+    const ext = path.extname(file.name).toLowerCase();
+    if (!HTML_EXTENSIONS.has(ext)) continue;
+    const content = fs.readFileSync(file.fullPath, "utf8");
+
+    let linkMatch;
+    while ((linkMatch = externalStylesheetRegex.exec(content)) !== null) {
+      findings.push({
+        ruleId: "PW-MOBILE-03",
+        file: file.relPath,
+        message: `Email HTML must use inline CSS (found external stylesheet link): ${linkMatch[0].slice(0, 100)}`,
+      });
+    }
+
+    let match;
+    while ((match = controlRegex.exec(content)) !== null) {
+      const attrs = match[2] ?? "";
+      const innerText = (match[3] ?? "").replace(/<[^>]+>/g, " ").trim();
+      const styleMatch = styleAttrRegex.exec(attrs);
+      const styleValue = styleMatch?.[1] ?? styleMatch?.[2] ?? "";
+      const isUnsubscribe = /unsubscribe/i.test(attrs) || /unsubscribe/i.test(innerText);
+      const isButtonLike =
+        match[1].toLowerCase() === "button" ||
+        /\b(background|border|display\s*:\s*(?:inline-)?block)\b/i.test(styleValue) ||
+        /\bview\b/i.test(innerText);
+
+      if (!isUnsubscribe && !isButtonLike) continue;
+
+      const heightMatch = heightDeclRegex.exec(styleValue);
+      if (heightMatch) {
+        const px = Number(heightMatch[1]);
+        if (px < minPx) {
+          const label = isUnsubscribe ? "unsubscribe link" : "CTA button";
+          findings.push({
+            ruleId: "PW-MOBILE-03",
+            file: file.relPath,
+            message: `Email ${label} explicit height (${px}px) is below ${minPx}px minimum tap target`,
+          });
+        }
+      }
+    }
+  }
+}
+
+function checkLink01(files, findings) {
+  const anchorRegex = /<a\b[^>]*>/gi;
+  const hrefAttrRegex = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
+
+  for (const file of files) {
+    const ext = path.extname(file.name).toLowerCase();
+    if (!HTML_EXTENSIONS.has(ext)) continue;
+    const content = fs.readFileSync(file.fullPath, "utf8");
+    let match;
+    while ((match = anchorRegex.exec(content)) !== null) {
+      const hrefMatch = hrefAttrRegex.exec(match[0]);
+      const href = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? "").trim();
+      if (!href) continue;
+
+      const hashIdx = href.indexOf("#strain-");
+      if (hashIdx === -1) continue;
+
+      const beforeHash = href.slice(0, hashIdx);
+      if (!beforeHash.includes("?strain=")) {
+        findings.push({
+          ruleId: "PW-LINK-01",
+          file: file.relPath,
+          message: `Bare strain fragment link "${href}" lacks ?strain=<slug> query persistence across gates/hydration`,
+        });
+      }
+    }
+  }
+}
+
+export function scanDist(targetPath, checklist = loadChecklist(), options = {}) {
+  const scope = options.scope ?? checklist.defaultScope ?? "web";
+  if (!VALID_SCOPES.has(scope)) {
+    throw new Error(`Invalid scope "${scope}". Expected "web" or "email".`);
   }
 
-  const files = walkFiles(resolvedDir);
+  const resolvedPath = path.resolve(targetPath);
+  if (!fs.existsSync(resolvedPath)) {
+    throw new Error(`Target path not found: ${resolvedPath}`);
+  }
+  const stat = fs.statSync(resolvedPath);
+  if (!stat.isDirectory() && !stat.isFile()) {
+    throw new Error(`Target path is neither a directory nor a file: ${resolvedPath}`);
+  }
+
+  const files = walkFiles(resolvedPath);
   const findings = [];
 
   checkCopy01(files, checklist, findings);
   checkFiller01(files, checklist, findings);
   checkChrome02(files, findings);
-  checkPerf01(files, checklist, findings);
-  checkPerf02(files, findings);
+  if (scope === "web") {
+    checkPerf01(files, checklist, findings);
+    checkPerf02(files, findings);
+  }
   checkSeo01(files, findings);
+  if (scope === "email") {
+    checkEmailMobile03(files, checklist, findings);
+  }
+  checkLink01(files, findings);
 
   return {
-    scannedDir: resolvedDir,
+    scope,
+    scannedPath: resolvedPath,
     fileCount: files.length,
     findings,
     passed: findings.length === 0,
@@ -257,12 +430,10 @@ function runSelfTest() {
   const checklist = loadChecklist();
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "powerwash-selftest-"));
   try {
-    const passDir = path.join(tmpRoot, "pass");
-    const failDir = path.join(tmpRoot, "fail");
-
-    // Passing fixture
+    // 1. Clean web fixture
+    const webPassDir = path.join(tmpRoot, "web-pass");
     writeFixtureFile(
-      passDir,
+      webPassDir,
       "index.html",
       `<!doctype html>
 <html>
@@ -271,58 +442,125 @@ function runSelfTest() {
     <img src="/assets/photo-a.webp" alt="A" />
     <img src="/assets/photo-a.webp" alt="A2" />
     <img src="/assets/photo-a.webp" alt="A3" />
-    <a href="https://example.com" target="_blank" rel="noopener noreferrer">External</a>
+    <a href="https://example.com/?strain=otb-gumbo#strain-otb-gumbo" target="_blank" rel="noopener noreferrer">External</a>
     <p>Plain human copy with no banned terms.</p>
   </body>
 </html>`
     );
-    writeFixtureFile(passDir, "assets/logo.png", Buffer.alloc(1024, 1));
-    writeFixtureFile(passDir, "assets/grain.png", Buffer.alloc(1024, 1));
+    writeFixtureFile(webPassDir, "assets/logo.png", Buffer.alloc(1024, 1));
+    writeFixtureFile(webPassDir, "assets/grain.png", Buffer.alloc(1024, 1));
     writeFixtureFile(
-      passDir,
+      webPassDir,
       "_headers",
       `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n/*\n  X-Frame-Options: DENY\n`
     );
 
-    const passResult = scanDist(passDir, checklist);
-    assert.equal(passResult.passed, true, `Expected clean fixture to PASS, got: ${JSON.stringify(passResult.findings)}`);
+    const webPassResult = scanDist(webPassDir, checklist, { scope: "web" });
+    assert.equal(
+      webPassResult.passed,
+      true,
+      `Expected clean web fixture to PASS, got: ${JSON.stringify(webPassResult.findings)}`
+    );
 
-    // Failing fixture covering every automated rule
+    // 2. Dirty web fixture covering all web automated rules
+    const webFailDir = path.join(tmpRoot, "web-fail");
     writeFixtureFile(
-      failDir,
+      webFailDir,
       "index.html",
       `<!doctype html>
 <html>
   <body>
     <p>Welcome to the hairline ledger and calendly.com</p>
+    <p>NEW · INDICA-DOM *Treat* \`code\`</p>
     <p>SHOWING 6 OF 6</p>
     <img src="/img/dup.png" alt="1" />
     <img src="/img/dup.png" alt="2" />
     <img src="/img/dup.png" alt="3" />
     <img src="/img/dup.png" alt="4" />
     <a href="https://example.com" target="_blank">Unsafe</a>
+    <a href="https://example.com/#strain-otb-gumbo">Bare hash</a>
   </body>
 </html>`
     );
-    writeFixtureFile(failDir, "assets/app.js.map", "{}");
-    writeFixtureFile(failDir, "assets/logo-big.png", Buffer.alloc(29000, 1));
-    writeFixtureFile(failDir, "assets/grain-big.png", Buffer.alloc(6000, 1));
-    writeFixtureFile(failDir, "_headers", `/*\n  Cache-Control: public, max-age=3600\n`);
+    writeFixtureFile(webFailDir, "assets/app.js.map", "{}");
+    writeFixtureFile(webFailDir, "assets/logo-big.png", Buffer.alloc(29000, 1));
+    writeFixtureFile(webFailDir, "assets/grain-big.png", Buffer.alloc(6000, 1));
+    writeFixtureFile(webFailDir, "_headers", `/*\n  Cache-Control: public, max-age=3600\n`);
 
-    const failResult = scanDist(failDir, checklist);
-    assert.equal(failResult.passed, false, "Expected dirty fixture to FAIL");
-
-    const hitRules = new Set(failResult.findings.map((f) => f.ruleId));
-    for (const rule of checklist.automatedRules) {
+    const webFailResult = scanDist(webFailDir, checklist, { scope: "web" });
+    assert.equal(webFailResult.passed, false, "Expected dirty web fixture to FAIL");
+    const webHitRules = new Set(webFailResult.findings.map((f) => f.ruleId));
+    const activeWebRules = checklist.automatedRules.filter((r) => isRuleInScope(r, "web"));
+    for (const rule of activeWebRules) {
       assert.equal(
-        hitRules.has(rule.id),
+        webHitRules.has(rule.id),
         true,
-        `Self-test expected rule ${rule.id} to trigger, hit rules: ${[...hitRules].join(", ")}`
+        `Web self-test expected rule ${rule.id} to trigger, hit rules: ${[...webHitRules].join(", ")}`
       );
     }
 
+    // 3. Clean email fixture (includes a _headers wildcard to prove web-only PW-PERF-02 is omitted in email scope)
+    const emailPassDir = path.join(tmpRoot, "email-pass");
+    writeFixtureFile(
+      emailPassDir,
+      "drop-alert.html",
+      `<!doctype html>
+<html>
+  <body style="margin:0;background:#111111;color:#f5f5f0;">
+    <img src="https://onlythebestclub.com/otb-logo.webp" alt="OTB" width="56" />
+    <h1>New Arrivals</h1>
+    <p><span>INDICA</span> · OTB Gumbo</p>
+    <a href="https://onlythebestclub.com/?strain=otb-gumbo#strain-otb-gumbo" target="_blank" rel="noopener noreferrer" style="display:block;min-height:44px;line-height:44px;text-align:center;">View →</a>
+    <a href="https://onlythebestclub.com/unsubscribe" target="_blank" rel="noopener noreferrer" style="display:inline-block;min-height:44px;line-height:44px;">Unsubscribe</a>
+  </body>
+</html>`
+    );
+    writeFixtureFile(emailPassDir, "_headers", `/*\n  Cache-Control: public, max-age=3600\n`);
+
+    const emailPassResult = scanDist(emailPassDir, checklist, { scope: "email" });
+    assert.equal(
+      emailPassResult.passed,
+      true,
+      `Expected clean email fixture to PASS, got: ${JSON.stringify(emailPassResult.findings)}`
+    );
+
+    // 4. Dirty email fixture (OTBC AAR regression cases)
+    const emailFailDir = path.join(tmpRoot, "email-fail");
+    writeFixtureFile(
+      emailFailDir,
+      "drop-alert-bad.html",
+      `<!doctype html>
+<html>
+  <head><link rel="stylesheet" href="https://example.com/email.css" /></head>
+  <body>
+    <p><span>NEW · </span><span>INDICA-DOM</span> <span>*Treat*</span></p>
+    <a href="https://onlythebestclub.com/#strain-otb-gumbo" target="_blank" style="display:inline-block;height:32px;line-height:32px;">View →</a>
+    <a href="https://onlythebestclub.com/unsubscribe" style="display:inline-block;min-height:24px;">Unsubscribe</a>
+  </body>
+</html>`
+    );
+
+    const emailFailResult = scanDist(emailFailDir, checklist, { scope: "email" });
+    assert.equal(emailFailResult.passed, false, "Expected dirty email fixture to FAIL");
+    const emailHitRules = new Set(emailFailResult.findings.map((f) => f.ruleId));
+    for (const requiredId of ["PW-COPY-01", "PW-SEO-01", "PW-MOBILE-03", "PW-LINK-01"]) {
+      assert.equal(
+        emailHitRules.has(requiredId),
+        true,
+        `Email self-test expected rule ${requiredId} to trigger, hit rules: ${[...emailHitRules].join(", ")}`
+      );
+    }
+
+    const emailCopyMsgs = emailFailResult.findings
+      .filter((f) => f.ruleId === "PW-COPY-01")
+      .map((f) => f.message)
+      .join(" | ");
+    assert.match(emailCopyMsgs, /Treat/, "Expected PW-COPY-01 to catch *Treat* Markdown leak");
+    assert.match(emailCopyMsgs, /INDICA-DOM/, "Expected PW-COPY-01 to catch -DOM suffix");
+    assert.match(emailCopyMsgs, /NEW/, "Expected PW-COPY-01 to catch NEW · prefix");
+
     console.log(
-      `PASS powerwash v${checklist.version} --self-test: clean fixture passed (0 findings), dirty fixture triggered all ${checklist.automatedRules.length} automated rules (${failResult.findings.length} findings).`
+      `PASS powerwash v${checklist.version} --self-test: web clean passed (0), web dirty hit all ${activeWebRules.length} web rules (${webFailResult.findings.length} findings); email clean passed (0, web-only rules omitted), email dirty hit PW-COPY-01/PW-SEO-01/PW-MOBILE-03/PW-LINK-01 (${emailFailResult.findings.length} findings).`
     );
     process.exit(0);
   } finally {
@@ -330,33 +568,59 @@ function runSelfTest() {
   }
 }
 
-function main() {
-  const args = process.argv.slice(2);
+function parseArgs(argv) {
+  let scope = "web";
+  let selfTest = false;
+  let help = false;
+  const positional = [];
 
-  if (args.includes("--self-test")) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--self-test") {
+      selfTest = true;
+    } else if (arg === "--help" || arg === "-h") {
+      help = true;
+    } else if (arg === "--scope") {
+      scope = argv[++i] ?? "";
+    } else if (arg.startsWith("--scope=")) {
+      scope = arg.slice("--scope=".length);
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  return { scope, selfTest, help, targetPath: positional[0] ?? "./dist" };
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+
+  if (args.selfTest) {
     runSelfTest();
     return;
   }
 
-  if (args.includes("--help") || args.includes("-h")) {
-    console.log("Usage: powerwash <dist-dir> | powerwash --self-test");
+  if (args.help) {
+    console.log("Usage: powerwash [--scope web|email] <dist-dir|html-file> | powerwash --self-test");
     process.exit(0);
   }
 
-  const targetDir = args[0] ?? "./dist";
   const checklist = loadChecklist();
 
   let result;
   try {
-    result = scanDist(targetDir, checklist);
+    result = scanDist(args.targetPath, checklist, { scope: args.scope });
   } catch (err) {
     console.error(`FAIL [PW-IO] ${err.message}`);
     process.exit(1);
   }
 
+  const activeAutoRules = checklist.automatedRules.filter((r) => isRuleInScope(r, result.scope));
+  const activeManualRules = checklist.manualRules.filter((r) => isRuleInScope(r, result.scope));
+
   if (!result.passed) {
     console.error(
-      `POWERWASH FAIL (${result.findings.length} finding(s) across ${result.fileCount} file(s) in ${result.scannedDir}):`
+      `POWERWASH FAIL [scope=${result.scope}] (${result.findings.length} finding(s) across ${result.fileCount} file(s) in ${result.scannedPath}):`
     );
     for (const f of result.findings) {
       console.error(`  FAIL [${f.ruleId}] ${f.file}: ${f.message}`);
@@ -365,11 +629,11 @@ function main() {
   }
 
   console.log(
-    `POWERWASH PASS (automated): ${checklist.automatedRules.length}/${checklist.automatedRules.length} rules passed across ${result.fileCount} file(s) in ${result.scannedDir}.`
+    `POWERWASH PASS (automated, scope=${result.scope}): ${activeAutoRules.length}/${activeAutoRules.length} rules passed across ${result.fileCount} file(s) in ${result.scannedPath}.`
   );
   console.log("\nREMAINING MANUAL CHECKLIST:");
-  for (const rule of checklist.manualRules) {
-    console.log(`  [ ] ${rule.id}: ${rule.description}`);
+  for (const rule of activeManualRules) {
+    console.log(`  [ ] ${rule.id} [${rule.scope}]: ${rule.description}`);
   }
   process.exit(0);
 }
