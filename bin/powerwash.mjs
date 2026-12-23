@@ -168,6 +168,8 @@ function checkFiller01(files, checklist, findings) {
   const maxAllowed = checklist.thresholds.maxRepeatedImageOnPage;
   const imgTagRegex = /<img\b[^>]*>/gi;
   const srcAttrRegex = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
+  const classAttrRegex = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+  const placeholderClassRegex = /placeholder/i;
 
   for (const file of files) {
     const ext = path.extname(file.name).toLowerCase();
@@ -187,6 +189,28 @@ function checkFiller01(files, checklist, findings) {
           ruleId: "PW-FILLER-01",
           file: file.relPath,
           message: `Image src "${src}" repeated ${count}x (max ${maxAllowed})`,
+        });
+      }
+    }
+
+    const placeholderCounts = new Map();
+    let classMatch;
+    while ((classMatch = classAttrRegex.exec(content)) !== null) {
+      const rawClasses = (classMatch[1] ?? classMatch[2] ?? classMatch[3] ?? "").trim();
+      if (!rawClasses) continue;
+      const seenOnTag = new Set();
+      for (const token of rawClasses.split(/\s+/)) {
+        if (!placeholderClassRegex.test(token) || seenOnTag.has(token)) continue;
+        seenOnTag.add(token);
+        placeholderCounts.set(token, (placeholderCounts.get(token) ?? 0) + 1);
+      }
+    }
+    for (const [cls, count] of placeholderCounts.entries()) {
+      if (count > maxAllowed) {
+        findings.push({
+          ruleId: "PW-FILLER-01",
+          file: file.relPath,
+          message: `Repeated placeholder CSS class ".${cls}" occurred ${count}x (max ${maxAllowed})`,
         });
       }
     }
@@ -817,8 +841,45 @@ async function runSelfTest() {
     await runUrlChecks(`http://127.0.0.1:${port}/bad`, `http://127.0.0.1:${port}/bad`, badFindings);
     assert.equal(badFindings.length >= 2, true, "Expected PW-URL-01 fail on HTTP 500 + missing Cache-Control");
 
+    // 7. v2.1.0 regression: repeated CSS placeholder blocks (>3x) and new banned strings
+    const placeholderPassDir = path.join(tmpRoot, "placeholder-pass");
+    writeFixtureFile(
+      placeholderPassDir,
+      "index.html",
+      `<div class="ledger-thumb-placeholder"></div><div class="ledger-thumb-placeholder"></div><div class="ledger-thumb-placeholder"></div>`
+    );
+    const placeholderPassResult = scanDist(placeholderPassDir, checklist, { scope: "web" });
+    assert.equal(placeholderPassResult.passed, true, "Expected 3x placeholder class to PASS PW-FILLER-01");
+
+    const placeholderFailDir = path.join(tmpRoot, "placeholder-fail");
+    writeFixtureFile(
+      placeholderFailDir,
+      "index.html",
+      `<div class="ledger-thumb-placeholder">REPLAY</div><div class="ledger-thumb-placeholder">REPLAY</div><div class="ledger-thumb-placeholder">REPLAY</div><div class="ledger-thumb-placeholder">REPLAY</div>`
+    );
+    const placeholderFailResult = scanDist(placeholderFailDir, checklist, { scope: "web" });
+    assert.equal(placeholderFailResult.passed, false, "Expected 4x .ledger-thumb-placeholder to FAIL PW-FILLER-01");
+    assert.equal(
+      placeholderFailResult.findings.some((f) => f.ruleId === "PW-FILLER-01" && f.message.includes("ledger-thumb-placeholder")),
+      true,
+      "Expected PW-FILLER-01 finding for .ledger-thumb-placeholder"
+    );
+
+    const newBannedTerms = ["broadcast desk", "FILE 001", "BLOCK 01", "BLOCK 02", "BLOCK 03"];
+    const bannedCopyDir = path.join(tmpRoot, "banned-copy-v210");
+    writeFixtureFile(bannedCopyDir, "index.html", `<p>${newBannedTerms.join(" | ")}</p>`);
+    const bannedCopyResult = scanDist(bannedCopyDir, checklist, { scope: "web" });
+    assert.equal(bannedCopyResult.passed, false, "Expected v2.1.0 banned strings to FAIL PW-COPY-01");
+    for (const term of newBannedTerms) {
+      assert.equal(
+        bannedCopyResult.findings.some((f) => f.ruleId === "PW-COPY-01" && f.message.includes(term)),
+        true,
+        `Expected PW-COPY-01 to catch "${term}"`
+      );
+    }
+
     console.log(
-      `PASS powerwash v${checklist.version} --self-test: web clean=${webPassResult.scorePct}% (${webPassResult.passedRules}/${webPassResult.totalScopedRules}, env(safe-area-inset-*) ignored), bare safe-area caught, web dirty=${webFailResult.scorePct}% (${webFailResult.passedRules}/${webFailResult.totalScopedRules}, ${webFailResult.findings.length} findings); email clean=${emailPassResult.scorePct}% (${emailPassResult.passedRules}/${emailPassResult.totalScopedRules}), email dirty=${emailFailResult.scorePct}% (${emailFailResult.passedRules}/${emailFailResult.totalScopedRules}, ${emailFailResult.findings.length} findings); url checks verified.`
+      `PASS powerwash v${checklist.version} --self-test: web clean=${webPassResult.scorePct}% (${webPassResult.passedRules}/${webPassResult.totalScopedRules}, env(safe-area-inset-*) ignored), bare safe-area caught, web dirty=${webFailResult.scorePct}% (${webFailResult.passedRules}/${webFailResult.totalScopedRules}, ${webFailResult.findings.length} findings); email clean=${emailPassResult.scorePct}% (${emailPassResult.passedRules}/${emailPassResult.totalScopedRules}), email dirty=${emailFailResult.scorePct}% (${emailFailResult.passedRules}/${emailFailResult.totalScopedRules}, ${emailFailResult.findings.length} findings); url checks verified; placeholder loop (>3x) & v2.1.0 banned strings verified.`
     );
     process.exit(0);
   } finally {

@@ -1,4 +1,4 @@
-# DESIGN LANGUAGE (v2.0.0)
+# DESIGN LANGUAGE (v2.1.0)
 
 > **LOCKED — edit only via PR approved by @franklinburrus**
 
@@ -10,8 +10,8 @@ Scope tags: **[Web]** · **[Email]** · **[Both]**
 
 ## Always Pass (Static — Zero Deps)
 
-- **Zero banned strings** (ignoring CSS `env(safe-area-inset-*)` tokens), **zero leaked Markdown** (`*`, `**`, backticks) in rendered HTML text nodes, and **zero redundant badge noise** (`NEW · ` prefix, verbose `-DOM` suffixes) (`PW-COPY-01` **[Both]**).
-- **Zero repeated identical `<img>` `src` > 3× per page** (`PW-FILLER-01` **[Both]**).
+- **Zero banned strings** (including `broadcast desk`, `FILE 001`, `BLOCK 01`/`02`/`03`; ignoring CSS `env(safe-area-inset-*)` tokens), **zero leaked Markdown** (`*`, `**`, backticks) in rendered HTML text nodes, and **zero redundant badge noise** (`NEW · ` prefix, verbose `-DOM` suffixes) (`PW-COPY-01` **[Both]**).
+- **Zero repeated identical `<img>` `src` > 3× per page** and **zero repeated placeholder CSS blocks** (class containing `placeholder` or `thumb-placeholder` > 3×/page) (`PW-FILLER-01` **[Both]**).
 - **Zero static `SHOWING X OF X` counters** (`PW-CHROME-02` **[Both]**).
 - **Zero `.map` files**; logo assets `<= 28 KB`; grain/noise assets `<= 5 KB` (`PW-PERF-01` **[Web]**).
 - **Route-scoped `_headers`** with zero wildcard `/*` `Cache-Control` concatenation (`PW-PERF-02` **[Web]**).

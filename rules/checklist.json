@@ -1,11 +1,16 @@
 {
-  "version": "2.0.0",
+  "version": "2.1.0",
   "policy": "BINARY_PASS_FAIL_MEASURABLE_ONLY",
   "scopes": ["web", "email"],
   "defaultScope": "web",
   "bannedStrings": [
     "hairline ledger",
     "YouTube desk",
+    "broadcast desk",
+    "FILE 001",
+    "BLOCK 01",
+    "BLOCK 02",
+    "BLOCK 03",
     "anti-boxy",
     "matte obsidian",
     "safe-area",
@@ -42,7 +47,7 @@
       "id": "PW-FILLER-01",
       "scope": "both",
       "mode": "static",
-      "description": "Zero repeated identical <img> src used more than 3x on a single page"
+      "description": "Zero repeated identical <img> src (>3x/page) and zero repeated placeholder CSS blocks (class containing 'placeholder' or 'thumb-placeholder' occurring >3x/page)"
     },
     {
       "id": "PW-CHROME-02",
