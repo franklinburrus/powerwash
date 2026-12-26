@@ -5,6 +5,10 @@
 - **The Ledger** owns Gemini execution & thought-process AARs (cookie-cutter review).
 - **The Production Floor Notebook** owns durable architecture, schemas, and handoff specs.
 
+## Pre-Build & Cutover Gate Sync
+- Before implementation begins, `the-production-floor` runs `PRE_BUILD_GATE` against `pre-build-manifest.yaml` (requiring locked Brand Skin over any flat Swiss cream/white default and explicit `OWNER_OVERRIDE: true` with rationale + sign-off for any retired, swapped, or omitted token, skin, or engine).
+- Before `PUBLIC_LAUNCH=true` or custom domain binding, require explicit owner approval of `1280x800` desktop screenshots of every route, `390x844` mobile screenshots of every route, and a photo-caption contact sheet. See [`docs/PRE_BUILD_AND_CUTOVER_GATE.md`](PRE_BUILD_AND_CUTOVER_GATE.md).
+
 ## Rule Promotion Lifecycle (`rules/checklist.json`)
 To prevent monotonic checklist bloat and cross-site overfitting:
 1. New structural defects enter as `scope: "CANDIDATE"` (warning only on their first new site).
