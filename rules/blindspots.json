@@ -1,0 +1,42 @@
+{
+  "version": "2.2.0",
+  "policy": "BINARY_PASS_FAIL_MEASURABLE_ONLY",
+  "source": "theanatomyofcoffee.com blind-spot hardening (2026-12-25)",
+  "thresholds": {
+    "maxUniquePlateRepeat": 1
+  },
+  "rules": [
+    {
+      "id": "PW-COPY-04",
+      "category": "Copy & Compliance",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "0 raw image filenames (.jpg, .jpeg, .png, .webp) in visible rendered HTML text",
+      "description": "Zero image filename extensions (.jpg, .jpeg, .png, .webp) leaking into visible UI text"
+    },
+    {
+      "id": "PW-COPY-05",
+      "category": "Copy & Compliance",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "0 stray UI typos ('- >' spaced arrows, double-leading slash route/token strings like '/GL-10 · /ar-sa')",
+      "description": "Zero stray arrow typos or double-leading slash formatting artifacts in visible UI text"
+    },
+    {
+      "id": "PW-MEDIA-06",
+      "category": "Media & Filler",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "unique non-logo/non-icon plate <img src> appears < 2x per page",
+      "description": "Zero duplicate image URLs or assets rendered >= 2x where unique plates are expected (excludes logo/icon/avatar assets)"
+    },
+    {
+      "id": "PW-HEADER-01",
+      "category": "Layout, Mobile & Nav",
+      "scope": ["web", "archive", "swiss"],
+      "mode": "static",
+      "threshold": "sticky/fixed headers declare a solid opaque background or backdrop-filter",
+      "description": "Sticky or fixed headers must have an opaque background or backdrop-filter to prevent text/image bleed-through"
+    }
+  ]
+}
