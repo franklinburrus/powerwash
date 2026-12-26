@@ -8,13 +8,28 @@ on:
         required: false
         type: string
         default: ./dist
-      scope:
-        description: Rule scope to enforce (web or email)
+      profile:
+        description: Rule profile(s) to enforce (web, email, archive, swiss, or comma-separated e.g. web,archive)
         required: false
         type: string
         default: web
       powerwash_ref:
         description: Git ref of franklinburrus/powerwash to run
+        required: false
+        type: string
+        default: main
+      manifest_path:
+        description: Optional path to pre-build-manifest.yaml or .json to enforce PRE_BUILD_GATE
+        required: false
+        type: string
+        default: ""
+      check_cutover:
+        description: Enforce production cutover gate (1280x800, 390x844, contact sheet, owner approval)
+        required: false
+        type: boolean
+        default: false
+      production_floor_ref:
+        description: Git ref of franklinburrus/the-production-floor to run when manifest_path is set
         required: false
         type: string
         default: main
@@ -25,6 +40,33 @@ jobs:
     steps:
       - name: Checkout site repository
         uses: actions/checkout@v4
+
+      - name: Checkout the-production-floor (PRE_BUILD_GATE)
+        if: ${{ inputs.manifest_path != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: franklinburrus/the-production-floor
+          ref: ${{ inputs.production_floor_ref }}
+          path: .production-floor
+          token: ${{ secrets.PRODUCTION_FLOOR_TOKEN || github.token }}
+
+      - name: Setup Python
+        if: ${{ inputs.manifest_path != '' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run PRE_BUILD_GATE
+        if: ${{ inputs.manifest_path != '' }}
+        env:
+          MANIFEST_PATH: ${{ inputs.manifest_path }}
+          CHECK_CUTOVER: ${{ inputs.check_cutover }}
+        run: |
+          if [ "$CHECK_CUTOVER" = "true" ]; then
+            python3 .production-floor/scripts/pre_build_gate.py "$MANIFEST_PATH" --check-cutover
+          else
+            python3 .production-floor/scripts/pre_build_gate.py "$MANIFEST_PATH"
+          fi
 
       - name: Checkout powerwash rules
         uses: actions/checkout@v4
@@ -39,5 +81,8 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run powerwash
-        run: node .powerwash/bin/powerwash.mjs --scope "${{ inputs.scope }}" "${{ inputs.dist_path }}"
+      - name: Run powerwash core gate
+        run: node .powerwash/bin/powerwash.mjs --profile "${{ inputs.profile }}" "${{ inputs.dist_path }}"
+
+      - name: Run powerwash blind-spot checks
+        run: node .powerwash/bin/checks-blindspots.mjs "${{ inputs.dist_path }}"
