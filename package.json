@@ -1,7 +1,7 @@
 {
   "name": "powerwash",
-  "version": "2.1.0",
-  "description": "Zero-dependency binary PASS/FAIL quality gate CLI with 36 universal measurable rules and --profile filtering",
+  "version": "2.2.0",
+  "description": "Zero-dependency binary PASS/FAIL quality gate CLI with 40 universal measurable rules and --profile filtering",
   "type": "module",
   "engines": {
     "node": ">=20"
