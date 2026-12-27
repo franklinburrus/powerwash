@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const HTML_EXTENSIONS = new Set([".html", ".htm"]);
 const CSS_EXTENSIONS = new Set([".css"]);
@@ -168,16 +169,19 @@ function runSelfTest() {
   }
 }
 
-const args = process.argv.slice(2);
-if (args.includes("--self-test")) {
-  runSelfTest();
-  process.exit(0);
+const __filename = fileURLToPath(import.meta.url);
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  const args = process.argv.slice(2);
+  if (args.includes("--self-test")) {
+    runSelfTest();
+    process.exit(0);
+  }
+  const target = args[0] ?? "./dist";
+  const res = scanBlindSpots(target);
+  if (!res.passed) {
+    console.error(`BLINDSPOT GATE: FAIL (${res.findings.length} finding(s))`);
+    for (const f of res.findings) console.error(`  FAIL [${f.ruleId}] ${f.file}: ${f.message}`);
+    process.exit(1);
+  }
+  console.log(`BLINDSPOT GATE: PASS (4/4 rules passed across ${res.fileCount} file(s))`);
 }
-const target = args[0] ?? "./dist";
-const res = scanBlindSpots(target);
-if (!res.passed) {
-  console.error(`BLINDSPOT GATE: FAIL (${res.findings.length} finding(s))`);
-  for (const f of res.findings) console.error(`  FAIL [${f.ruleId}] ${f.file}: ${f.message}`);
-  process.exit(1);
-}
-console.log(`BLINDSPOT GATE: PASS (4/4 rules passed across ${res.fileCount} file(s))`);

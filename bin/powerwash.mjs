@@ -5,11 +5,13 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { scanBlindSpots } from "./checks-blindspots.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, "..");
 const CHECKLIST_PATH = path.join(ROOT_DIR, "rules", "checklist.json");
+const BLINDSPOTS_PATH = path.join(ROOT_DIR, "rules", "blindspots.json");
 
 const VALID_PROFILES = new Set(["web", "email", "archive", "swiss"]);
 
@@ -35,6 +37,17 @@ const VIDEO_EXTENSIONS = new Set([".mp4", ".webm"]);
 
 function loadChecklist() {
   return JSON.parse(fs.readFileSync(CHECKLIST_PATH, "utf8"));
+}
+
+function loadBlindspots() {
+  if (!fs.existsSync(BLINDSPOTS_PATH)) return { rules: [] };
+  return JSON.parse(fs.readFileSync(BLINDSPOTS_PATH, "utf8"));
+}
+
+function getAllRules(checklist, blindspots = loadBlindspots()) {
+  const existingIds = new Set(checklist.rules.map((r) => r.id));
+  const extra = (blindspots.rules ?? []).filter((r) => !existingIds.has(r.id));
+  return [...checklist.rules, ...extra];
 }
 
 export function parseProfiles(raw) {
@@ -834,8 +847,12 @@ export function scanDist(targetPath, checklist = loadChecklist(), options = {}) 
   }
 
   const files = walkFiles(resolvedPath);
-  const activeStaticRules = checklist.rules.filter(
+  const allRules = getAllRules(checklist);
+  const activeStaticRules = allRules.filter(
     (r) => r.mode === "static" && isRuleInProfiles(r, profiles)
+  );
+  const activeRuntimeRules = allRules.filter(
+    (r) => r.mode === "runtime" && isRuleInProfiles(r, profiles)
   );
   const activeIds = new Set(activeStaticRules.map((r) => r.id));
   const findings = [];
@@ -861,16 +878,25 @@ export function scanDist(targetPath, checklist = loadChecklist(), options = {}) 
   if (activeIds.has("PW-LINK-01")) checkLink01(files, findings);
   if (activeIds.has("PW-EMAIL-01")) checkEmail01(files, checklist, findings);
 
+  const blindspotIds = ["PW-COPY-04", "PW-COPY-05", "PW-MEDIA-06", "PW-HEADER-01"];
+  if (blindspotIds.some((id) => activeIds.has(id))) {
+    const blindRes = scanBlindSpots(resolvedPath);
+    for (const f of blindRes.findings) {
+      if (activeIds.has(f.ruleId)) findings.push(f);
+    }
+  }
+
   return computeResult({
     profiles,
     scannedPath: resolvedPath,
     fileCount: files.length,
     findings,
     activeRules: activeStaticRules,
+    skippedRuntimeRules: activeRuntimeRules,
   });
 }
 
-function computeResult({ profiles, scannedPath, fileCount, findings, activeRules }) {
+function computeResult({ profiles, scannedPath, fileCount, findings, activeRules, skippedRuntimeRules = [] }) {
   const totalScopedRules = activeRules.length;
   const failedRuleIds = new Set(
     findings.map((f) => f.ruleId).filter((id) => activeRules.some((r) => r.id === id))
@@ -885,6 +911,7 @@ function computeResult({ profiles, scannedPath, fileCount, findings, activeRules
     findings,
     totalScopedRules,
     passedRules,
+    skippedRuntimeRules,
     scorePct,
     passed: findings.length === 0 && scorePct === 100,
   };
@@ -1039,8 +1066,25 @@ async function runSelfTest() {
     await runUrlChecks(`http://127.0.0.1:${port}/bad`, `http://127.0.0.1:${port}/bad`, badF);
     assert.equal(badF.length >= 2, true);
 
+    // 10. Blind-spot checks wired directly into scanDist (PW-COPY-04, PW-COPY-05, PW-MEDIA-06, PW-HEADER-01)
+    const allStaticCount = getAllRules(checklist).filter((r) => r.mode === "static").length;
+    assert.equal(allStaticCount, 25, `Expected 25 total static rules (21 core + 4 blind-spot), found ${allStaticCount}`);
+    const blindFail = path.join(tmpRoot, "blind-fail");
+    writeFixtureFile(
+      blindFail,
+      "index.html",
+      `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /><link rel="canonical" href="https://example.com/" /><style>header { position: sticky; top: 0; background: rgba(255,255,255,0.4); }</style></head><body><header><span>/GL-10 · /ar-sa</span></header><main><p>Hero espresso_shot.webp Next - > View</p><img src="/plates/dup.jpg" alt="1" /><img src="/plates/dup.jpg" alt="2" /></main></body></html>`
+    );
+    const blindFailRes = scanDist(blindFail, checklist, { profile: "web" });
+    assert.equal(blindFailRes.passed, false);
+    assert.equal(blindFailRes.findings.some((f) => f.ruleId === "PW-COPY-04"), true);
+    assert.equal(blindFailRes.findings.some((f) => f.ruleId === "PW-COPY-05"), true);
+    assert.equal(blindFailRes.findings.some((f) => f.ruleId === "PW-MEDIA-06"), true);
+    assert.equal(blindFailRes.findings.some((f) => f.ruleId === "PW-HEADER-01"), true);
+    assert.equal(blindFailRes.skippedRuntimeRules.length > 0, true);
+
     console.log(
-      `PASS powerwash v${checklist.version} --self-test: 36 rules loaded; web clean=${webPass.scorePct}% (${webPass.passedRules}/${webPass.totalScopedRules}, env(safe-area-inset-*) ignored); placeholder loop (>3x), stale date (PW-DATE-01), layout/copy (PW-COPY-02, PW-LAYOUT-01), archive (PW-COMP-02), swiss (PW-SWISS-01), email (${emailPassRes.scorePct}% pass / ${emailFailRes.scorePct}% fail), and url checks all verified.`
+      `PASS powerwash v${checklist.version} --self-test: 36 core + 4 blind-spot rules loaded (${allStaticCount} static, ${checklist.rules.filter((r) => r.mode === "runtime").length} runtime SKIPPED without Playwright); web clean=${webPass.scorePct}% (${webPass.passedRules}/${webPass.totalScopedRules}, env(safe-area-inset-*) ignored); blind-spots (PW-COPY-04, PW-COPY-05, PW-MEDIA-06, PW-HEADER-01), placeholder loop (>3x), stale date (PW-DATE-01), layout/copy (PW-COPY-02, PW-LAYOUT-01), archive (PW-COMP-02), swiss (PW-SWISS-01), email (${emailPassRes.scorePct}% pass / ${emailFailRes.scorePct}% fail), and url checks all verified.`
     );
     process.exit(0);
   } finally {
@@ -1092,6 +1136,7 @@ async function main() {
   }
 
   const checklist = loadChecklist();
+  const allRules = getAllRules(checklist);
   let profiles;
   try {
     profiles = parseProfiles(args.profile);
@@ -1100,12 +1145,14 @@ async function main() {
     process.exit(1);
   }
 
+  const runtimeRules = allRules.filter((r) => r.mode === "runtime" && isRuleInProfiles(r, profiles));
+
   let result;
   try {
     const findings = [];
     let fileCount = 0;
     let scannedPath = args.targetPath;
-    const activeRules = [...checklist.rules.filter((r) => r.mode === "static" && isRuleInProfiles(r, profiles))];
+    const activeRules = [...allRules.filter((r) => r.mode === "static" && isRuleInProfiles(r, profiles))];
 
     if (fs.existsSync(path.resolve(args.targetPath))) {
       const staticRes = scanDist(args.targetPath, checklist, { profiles });
@@ -1117,27 +1164,34 @@ async function main() {
     }
 
     if (args.url) {
-      activeRules.push(...checklist.rules.filter((r) => r.mode === "url" && isRuleInProfiles(r, profiles)));
+      activeRules.push(...allRules.filter((r) => r.mode === "url" && isRuleInProfiles(r, profiles)));
       await runUrlChecks(args.url, args.feedUrl, findings);
     }
 
     if (args.browser) {
       console.log(
-        `NOTE: Runtime checks (--browser) require Playwright/DevTools against a live URL; ${checklist.rules.filter((r) => r.mode === "runtime" && isRuleInProfiles(r, profiles)).length} runtime rule(s) active for profile=${profiles.join(",")}.`
+        `NOTE: Runtime checks (--browser) require Playwright/DevTools against a live URL; ${runtimeRules.length} runtime rule(s) active for profile=${profiles.join(",")}.`
       );
     }
 
-    result = computeResult({ profiles, scannedPath, fileCount, findings, activeRules });
+    result = computeResult({
+      profiles,
+      scannedPath,
+      fileCount,
+      findings,
+      activeRules,
+      skippedRuntimeRules: runtimeRules,
+    });
   } catch (err) {
     console.error(`FAIL [PW-IO] ${err.message}`);
     process.exit(1);
   }
 
-  const runtimeRules = checklist.rules.filter((r) => r.mode === "runtime" && isRuleInProfiles(r, profiles));
+  const runtimeStatusText = `${runtimeRules.length} runtime rule(s) SKIPPED (requires Playwright)`;
 
   if (!result.passed || result.scorePct < 100) {
     console.error(
-      `POWERWASH SCORE: ${result.scorePct}% (${result.passedRules}/${result.totalScopedRules} rules passed, ${result.findings.length} findings) — GATE: FAIL`
+      `POWERWASH STATIC SCORE: ${result.scorePct}% (${result.passedRules}/${result.totalScopedRules} static/url rules passed, ${result.findings.length} findings; ${runtimeStatusText}) — STATIC GATE: FAIL`
     );
     console.error(
       `POWERWASH FAIL [profile=${result.profiles.join(",")}] (${result.findings.length} finding(s) across ${result.fileCount} file(s) in ${result.scannedPath}):`
@@ -1145,15 +1199,21 @@ async function main() {
     for (const f of result.findings) {
       console.error(`  FAIL [${f.ruleId}] ${f.file}: ${f.message}`);
     }
+    if (runtimeRules.length > 0) {
+      console.error(`RUNTIME RULES: ${runtimeStatusText} [${runtimeRules.map((r) => r.id).join(", ")}]`);
+    }
     process.exit(1);
   }
 
   console.log(
-    `POWERWASH SCORE: 100% (${result.passedRules}/${result.totalScopedRules} rules passed, 0 findings) — GATE: PASS`
+    `POWERWASH STATIC SCORE: 100% (${result.passedRules}/${result.totalScopedRules} static/url rules passed, 0 findings; ${runtimeStatusText}) — STATIC GATE: PASS`
   );
   console.log(
-    `POWERWASH PASS (profile=${result.profiles.join(",")}): ${result.passedRules}/${result.totalScopedRules} static/url rules passed across ${result.fileCount} file(s). (${runtimeRules.length} runtime rule(s) deferred to Playwright/DevTools.)`
+    `POWERWASH PASS (profile=${result.profiles.join(",")}): ${result.passedRules}/${result.totalScopedRules} static/url rules passed across ${result.fileCount} file(s).`
   );
+  if (runtimeRules.length > 0) {
+    console.log(`RUNTIME RULES: ${runtimeStatusText} [${runtimeRules.map((r) => r.id).join(", ")}]`);
+  }
   process.exit(0);
 }
 
