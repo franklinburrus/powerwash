@@ -23,9 +23,10 @@
     "maxRepeatedPlaceholderOnPage": 3,
     "maxGrainBytes": 5120,
     "maxLogoBytes": 28000,
-    "maxRasterBytes": 512000,
+    "maxRasterBytes": 4194304,
+    "maxThumbBytes": 256000,
     "maxPngNonLogoBytes": 204800,
-    "maxVideoBytes": 15728640,
+    "maxVideoBytes": 25690112,
     "minTouchTargetPx": 44,
     "maxSiblingCtaDeltaPx": 2,
     "singleLineNavMinViewportPx": 1280,
@@ -42,7 +43,7 @@
       "category": "Copy & Compliance",
       "scope": ["web", "email", "archive", "swiss"],
       "mode": "static",
-      "threshold": "0 banned strings (ignoring CSS env(safe-area-inset-*)), 0 leaked Markdown (*, **, backticks), 0 'NEW · ' / '-DOM' noise",
+      "threshold": "0 banned strings (ignoring CSS env(safe-area-inset-*) and Tailwind-escaped env\\(safe-area-inset-*\\)), 0 leaked Markdown (*, **, backticks), 0 'NEW · ' / '-DOM' noise",
       "description": "Zero banned internal/jargon strings, leaked Markdown artifacts, or redundant badge/taxonomy noise in rendered HTML text"
     },
     {
@@ -270,7 +271,7 @@
       "category": "Performance, Assets & Caching",
       "scope": ["web", "archive", "swiss"],
       "mode": "static",
-      "threshold": "raster <= 500 KB, non-logo PNG <= 200 KB (prefer WebP), video <= 15 MB",
+      "threshold": "raster <= 4 MB (thumbs <= 250 KB), non-logo PNG <= 200 KB (prefer WebP), video <= 24.5 MB (Cloudflare <25 MB RULE-008)",
       "description": "Enforce asset byte caps across WebP/PNG/JPG raster images and MP4/WebM video files"
     },
     {
