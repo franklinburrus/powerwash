@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="canonical" href="https://example.com/" />
+    <title>Tailwind v4 Inset Regression Fixture</title>
+    <style>
+      .bottom-\[calc\(84px\+env\(safe-area-inset-bottom\)\)\] {
+        bottom: calc(84px + env(safe-area-inset-bottom));
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="bottom-[calc(84px+env(safe-area-inset-bottom))]">Install Banner</div>
+    </main>
+  </body>
+</html>

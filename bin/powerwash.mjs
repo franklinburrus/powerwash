@@ -87,7 +87,7 @@ function walkFiles(targetPath, baseDir = targetPath, results = []) {
 }
 
 function stripCssSafeAreaEnvTokens(content) {
-  return content.replace(/env\(\s*safe-area-inset-[a-z]+\s*(?:,[^)]+)?\)/gi, "");
+  return content.replace(/env\\?\(\s*safe-area-inset-[a-z]+\s*(?:,[^)\\]+)?\\?\)/gi, "");
 }
 
 function extractRenderedHtmlText(html) {
@@ -616,15 +616,23 @@ function checkPerf02(files, findings) {
 }
 
 function checkPerf03(files, checklist, findings) {
-  const { maxRasterBytes, maxPngNonLogoBytes, maxVideoBytes } = checklist.thresholds;
+  const { maxRasterBytes, maxThumbBytes = 256000, maxPngNonLogoBytes, maxVideoBytes } = checklist.thresholds;
   for (const file of files) {
     const lowerName = file.name.toLowerCase();
+    const lowerRel = file.relPath.toLowerCase();
     const ext = path.extname(lowerName);
     const isRaster = RASTER_EXTENSIONS.has(ext);
     const isVideo = VIDEO_EXTENSIONS.has(ext);
     if (!isRaster && !isVideo) continue;
     const { size } = fs.statSync(file.fullPath);
-    if (isRaster && size > maxRasterBytes) {
+    const isThumb = lowerRel.includes("/thumbs/") || lowerRel.startsWith("thumbs/") || lowerName.includes("-card.") || lowerName.includes("-thumb.");
+    if (isRaster && isThumb && size > maxThumbBytes) {
+      findings.push({
+        ruleId: "PW-PERF-03",
+        file: file.relPath,
+        message: `Thumbnail asset is ${size} bytes (max ${maxThumbBytes} bytes)`,
+      });
+    } else if (isRaster && size > maxRasterBytes) {
       findings.push({
         ruleId: "PW-PERF-03",
         file: file.relPath,
@@ -1082,6 +1090,36 @@ async function runSelfTest() {
     assert.equal(blindFailRes.findings.some((f) => f.ruleId === "PW-MEDIA-06"), true);
     assert.equal(blindFailRes.findings.some((f) => f.ruleId === "PW-HEADER-01"), true);
     assert.equal(blindFailRes.skippedRuntimeRules.length > 0, true);
+
+    // 11. Regression: Tailwind v4 escaped env(safe-area-inset-*) selector + RULE-008 4K/24.5MB ceilings (PW-COPY-01, PW-PERF-03)
+    const twPerfDir = path.join(tmpRoot, "tw-perf-pass");
+    writeFixtureFile(
+      twPerfDir,
+      "index.html",
+      `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /><link rel="canonical" href="https://example.com/" /></head><body><main><img src="/media/hero-4k.webp" alt="Hero" /></main></body></html>`
+    );
+    writeFixtureFile(
+      twPerfDir,
+      "assets/index.css",
+      `.bottom-\\[calc\\(84px\\+env\\(safe-area-inset-bottom\\)\\)\\]{bottom:calc(84px + env(safe-area-inset-bottom))}`
+    );
+    writeFixtureFile(twPerfDir, "media/hero-4k.webp", Buffer.alloc(0));
+    fs.truncateSync(path.join(twPerfDir, "media/hero-4k.webp"), 3100000);
+    writeFixtureFile(twPerfDir, "media/thumbs/hero-card.webp", Buffer.alloc(0));
+    fs.truncateSync(path.join(twPerfDir, "media/thumbs/hero-card.webp"), 120000);
+    writeFixtureFile(twPerfDir, "media/loop.mp4", Buffer.alloc(0));
+    fs.truncateSync(path.join(twPerfDir, "media/loop.mp4"), 21000000);
+    const twPerfPass = scanDist(twPerfDir, checklist, { profile: "web" });
+    assert.equal(twPerfPass.passed, true, `Expected Tailwind safe-area + RULE-008 4K/21MB media to PASS, got: ${JSON.stringify(twPerfPass.findings)}`);
+
+    const thumbFailDir = path.join(tmpRoot, "thumb-video-fail");
+    writeFixtureFile(thumbFailDir, "media/thumbs/big-card.webp", Buffer.alloc(0));
+    fs.truncateSync(path.join(thumbFailDir, "media/thumbs/big-card.webp"), 300000);
+    writeFixtureFile(thumbFailDir, "media/oversized.mp4", Buffer.alloc(0));
+    fs.truncateSync(path.join(thumbFailDir, "media/oversized.mp4"), 26000000);
+    const thumbFailRes = scanDist(thumbFailDir, checklist, { profile: "web" });
+    assert.equal(thumbFailRes.passed, false);
+    assert.equal(thumbFailRes.findings.filter((f) => f.ruleId === "PW-PERF-03").length, 2);
 
     console.log(
       `PASS powerwash v${checklist.version} --self-test: 36 core + 4 blind-spot rules loaded (${allStaticCount} static, ${checklist.rules.filter((r) => r.mode === "runtime").length} runtime SKIPPED without Playwright); web clean=${webPass.scorePct}% (${webPass.passedRules}/${webPass.totalScopedRules}, env(safe-area-inset-*) ignored); blind-spots (PW-COPY-04, PW-COPY-05, PW-MEDIA-06, PW-HEADER-01), placeholder loop (>3x), stale date (PW-DATE-01), layout/copy (PW-COPY-02, PW-LAYOUT-01), archive (PW-COMP-02), swiss (PW-SWISS-01), email (${emailPassRes.scorePct}% pass / ${emailFailRes.scorePct}% fail), and url checks all verified.`
